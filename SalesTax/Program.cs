@@ -97,6 +97,7 @@ builder.Services.AddOpenApi(options =>
             Contact = new() { Name = "Thomas Ryan", Url = new("https://thomasryan.dev/") },
             TermsOfService = new("https://github.com/uncheckederror/WASalesTaxLookup"),
         };
+
         // https://github.com/scalar/scalar/discussions/4468
         document.Servers = [];
         return Task.CompletedTask;
@@ -131,21 +132,63 @@ app.MapScalarApiReference(options =>
 
 app.MapGet("/GetTaxRate", Endpoints.GISLookupAsync)
     .CacheOutput()
-    .WithSummary("Find a sales tax rate")
-    .WithDescription("Get a tax rate for a specific address in Washington State. Supply a valid street address (no apt or unit numbers), city, and zip code and recieve a tax rate.");
+    .WithName("GetTaxRate")
+    .WithTags("Tax Rate Lookup")
+    .WithSummary("Find a sales tax rate for a Washington State address")
+    .WithDescription(
+        "Retrieves the current sales tax rate for a specific address in Washington State. " +
+        "The address is geocoded using the ESRI geocoding service, and the coordinates are matched " +
+        "against Washington State's Location Code (LOCODE) boundaries to determine the applicable tax rate.\n\n" +
+        "**Required Parameters:**\n" +
+        "- `addr`: The street address (e.g., '6500 Linderson Way' or '201 S Jackson St'). " +
+        "Do not include unit, office, or apartment numbers.\n\n" +
+        "**Optional Parameters (at least one required):**\n" +
+        "- `city`: The city name (e.g., 'Seattle', 'Tumwater')\n" +
+        "- `zip`: The 5-digit ZIP code (e.g., '98104', '98501')\n\n" +
+        "**Success Response:**\n" +
+        "- Status 200: Returns a TaxRate object with state, local, RTA, and combined rates\n\n" +
+        "**Error Responses:**\n" +
+        "- Status 400: Invalid parameters or address could not be geocoded\n" +
+        "- Status 500: Failed to match tax rate for valid LOCODE\n\n" +
+        "**Example:** `/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501`")
+    .Produces<TaxRate>(StatusCodes.Status200OK)
+    .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
+    .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError)
+    .WithOpenApi();
 
 if (typedConfig.EnableLegacy)
 {
     // Must keep for legacy compatiblity with the State DOR's API.
     app.MapGet("/AddressRates.aspx", Endpoints.LegacyLookupAsync)
     .CacheOutput()
-    .WithSummary("Find a sales tax rate using the same API provided by the State of Washington's Department of Revenue")
-    .WithDescription("An exact match to the existing API endpoint offered by the State of Washington's Department of Revenue.");
+    .WithName("LegacyAddressRates")
+    .WithTags("Legacy")
+    .WithSummary("Find a sales tax rate using the Washington State DOR API format")
+    .WithDescription(
+        "**DEPRECATED**: This endpoint exists solely for backward compatibility with the original " +
+        "Washington State Department of Revenue API. New clients should use the `/GetTaxRate` endpoint instead.\n\n" +
+        "Returns tax rate information in the same format as the State's original API, supporting both " +
+        "XML and HTML responses based on the 'output' parameter.\n\n" +
+        "**Parameters:**\n" +
+        "- `output` (optional): Response format - 'xml' for XML format, otherwise HTML format (default: HTML)\n" +
+        "- `addr`: The street address without unit/office/apt numbers\n" +
+        "- `city`: The city name\n" +
+        "- `zip`: The 5-digit or 9-digit ZIP code (with or without hyphen)\n\n" +
+        "**Response Codes:**\n" +
+        "- Code 1: Exact match found (9-digit ZIP)\n" +
+        "- Code 2: Address match found\n" +
+        "- Code 3: Partial match (ZIP only, no address)\n" +
+        "- Code 4: Invalid ZIP code\n" +
+        "- Code 5: Only 5-digit ZIP provided\n\n" +
+        "**Example:** `/AddressRates.aspx?addr=6500%20Linderson%20Way&city=Olympia&zip=98501&output=xml`")
+    .WithOpenApi();
 }
 
 // Exists only to preserve compatibility, not intened for new clients.
 app.MapGet("/AddressRates", Endpoints.GISLookupAsync)
     .CacheOutput()
+    .WithName("LegacyAddressRates2")
+    .WithTags("Legacy")
     .ExcludeFromDescription();
 
 // Exists only to preserve compatibility, not intened for new clients.
@@ -159,14 +202,18 @@ app.MapGet("/PreciseRate",
         return await Endpoints.GISLookupAsync(TaxRates, AppSettings, $"{houseNumber} {streetName}", string.Empty, shortZipCode);
     })
     .CacheOutput()
+    .WithName("LegacyPreciseRate")
+    .WithTags("Legacy")
     .ExcludeFromDescription();
 
 // This sets the root of the app to the interactive docs, suppressed from the docs as it's purely for convenience.
 app.MapGet("/", () => TypedResults.LocalRedirect("/scalar/v1"))
     .CacheOutput()
+    .WithName("ApiDocumentation")
+    .WithTags("Documentation")
     .ExcludeFromDescription()
     .WithSummary("API Documentation")
-    .WithDescription("This endpoint shows the Scalar API docs at the root of the app rather than just as /scaler/v1 as a convience for the users of this API.");
+    .WithDescription("Redirects to the interactive Scalar API documentation at /scalar/v1 for convenient browsing from the root path.");
 
 app.Run();
 
