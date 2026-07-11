@@ -14,6 +14,7 @@ using Serilog.Events;
 
 using System.Collections.Frozen;
 using System.ComponentModel;
+using System.Text.RegularExpressions;
 var builder = WebApplication.CreateBuilder(args);
 
 // Setup logging.
@@ -432,8 +433,10 @@ public static class Endpoints
             return TypedResults.BadRequest(new ProblemDetails() { Status = 400, Title = "Invalid streetAddress", Type = "Validation failure", Detail = "The streetAddress parameter is required and may not be blank, null, or whitespace." });
         }
 
-        // The ZIP code and city are optional in this geocoder, but you have to supply one or the other. So we're not going to validate either.
 
+
+        // The ZIP code and city are optional in this geocoder, but you have to supply one or the other. So we're not going to validate either.
+        // First, try geocoding with the original address
         var geocodeResponse = await AppSettings.ConnectionStrings.GeocodingServiceBaseURL
            .PostUrlEncodedAsync(new
            {
@@ -446,7 +449,29 @@ public static class Endpoints
 
         var validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
 
-        // If we get back an empty array of features from the geocoding API.
+        // If the original address doesn't return any results, try with abbreviated form as fallback
+        if (validAddresses.candidates.Length is 0)
+        {
+            var abbreviatedAddr = AbbreviateStreetAddress(addr);
+
+            // Only retry if abbreviation actually changed the address
+            if (abbreviatedAddr != addr)
+            {
+                geocodeResponse = await AppSettings.ConnectionStrings.GeocodingServiceBaseURL
+                   .PostUrlEncodedAsync(new
+                   {
+                       Address = abbreviatedAddr,
+                       City = city,
+                       Postal = zip,
+                       matchOutOfRange = true,
+                       f = "json"
+                   });
+
+                validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
+            }
+        }
+
+        // If we still get back an empty array of features from the geocoding API, return error
         if (validAddresses.candidates.Length is 0)
         {
             return TypedResults.BadRequest(new ProblemDetails() { Status = 400, Title = "Failed to find address", Type = "Lookup failure", Detail = $"Failed to geocoded the address provided. Please try another address, or reformat the current address." });
@@ -489,5 +514,71 @@ public static class Endpoints
         }
 
         return TypedResults.Ok(taxRate);
+    }
+
+    /// <summary>
+    /// Abbreviates common street address words to standardized abbreviations.
+    /// This improves geocoding accuracy by normalizing address formats.
+    /// </summary>
+    static string AbbreviateStreetAddress(string address)
+    {
+        if (string.IsNullOrWhiteSpace(address))
+            return address;
+
+        var abbreviations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Common name prefixes/suffixes
+            { "\\bDoctor\\b", "Dr" },
+            // Street types
+            { "\\bStreet\\b", "St" },
+            { "\\bAvenue\\b", "Ave" },
+            { "\\bRoad\\b", "Rd" },
+            { "\\bDrive\\b", "Dr" },
+            { "\\bCourt\\b", "Ct" },
+            { "\\bLane\\b", "Ln" },
+            { "\\bBoulevard\\b", "Blvd" },
+            { "\\bWay\\b", "Way" },
+            { "\\bCircle\\b", "Cir" },
+            { "\\bParkway\\b", "Pkwy" },
+            { "\\bPlace\\b", "Pl" },
+            { "\\bPlaza\\b", "Plz" },
+            { "\\bTerrace\\b", "Ter" },
+            { "\\bTrail\\b", "Trl" },
+            { "\\bPark\\b", "Park" },
+            { "\\bCrossing\\b", "Xing" },
+            { "\\bCove\\b", "Cv" },
+            { "\\bCreek\\b", "Crk" },
+            { "\\bHighway\\b", "Hwy" },
+            { "\\bJunction\\b", "Jct" },
+            { "\\bLoop\\b", "Loop" },
+            { "\\bMall\\b", "Mall" },
+            { "\\bManor\\b", "Mnr" },
+            { "\\bMeadow\\b", "Mdw" },
+            { "\\bMill\\b", "Mill" },
+            { "\\bMount\\b", "Mt" },
+            { "\\bMountain\\b", "Mtn" },
+            { "\\bPath\\b", "Path" },
+            { "\\bPike\\b", "Pike" },
+            { "\\bRidge\\b", "Rdg" },
+            { "\\bRow\\b", "Row" },
+            { "\\bRun\\b", "Run" },
+            // Directions
+            { "\\bNorth\\b", "N" },
+            { "\\bSouth\\b", "S" },
+            { "\\bEast\\b", "E" },
+            { "\\bWest\\b", "W" },
+            { "\\bNortheast\\b", "NE" },
+            { "\\bNorthwest\\b", "NW" },
+            { "\\bSoutheast\\b", "SE" },
+            { "\\bSouthwest\\b", "SW" }
+        };
+
+        var result = address;
+        foreach (var (pattern, abbreviation) in abbreviations)
+        {
+            result = System.Text.RegularExpressions.Regex.Replace(result, pattern, abbreviation);
+        }
+
+        return result;
     }
 }

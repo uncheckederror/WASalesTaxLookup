@@ -222,4 +222,38 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
         output.WriteLine(stateResponse);
         Assert.Equal(res, stateResponse);
     }
+
+    [Fact]
+    public async Task GetTaxRate_DoctorJoeRoad_Returns200()
+    {
+        // Arrange - Test both full form and abbreviated form to verify fallback abbreviation works
+        // The full form "Doctor Joe Road" won't geocode, but should fall back to "Dr Joe Rd" internally
+        string addressFull = "/GetTaxRate?addr=18404%20Doctor%20Joe%20Road&zip=98257";
+        string addressAbbreviated = "/GetTaxRate?addr=18404%20Dr%20Joe%20Rd&zip=98257";
+
+        // Act
+        var responseFull = await _client.GetAsync(addressFull);
+        var contentFull = await responseFull.Content.ReadAsStringAsync();
+
+        var responseAbbreviated = await _client.GetAsync(addressAbbreviated);
+        var contentAbbreviated = await responseAbbreviated.Content.ReadAsStringAsync();
+
+        output.WriteLine($"Full Address Status: {responseFull.StatusCode}");
+        output.WriteLine($"Full Address Response: {contentFull}");
+        output.WriteLine($"Abbreviated Address Status: {responseAbbreviated.StatusCode}");
+        output.WriteLine($"Abbreviated Address Response: {contentAbbreviated}");
+
+        // Assert - Both should ultimately succeed and produce identical responses
+        // The full form should fall back to abbreviation internally and return the same result as the abbreviated form
+        Assert.Equal(System.Net.HttpStatusCode.OK, responseFull.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, responseAbbreviated.StatusCode);
+        Assert.Equal(contentFull, contentAbbreviated);
+
+        // Parse and validate the response contains valid tax rate data
+        var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var taxRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(contentFull, options);
+        output.WriteLine($"Deserialized TaxRate: LocationCode={taxRate.LocationCode}, Rate={taxRate.Rate}");
+        Assert.True(taxRate.LocationCode > 0);
+        Assert.True(taxRate.Rate > 0);
+    }
 }
