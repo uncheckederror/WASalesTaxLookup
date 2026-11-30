@@ -13,6 +13,97 @@ using System.IO.Compression;
 
 namespace SalesTax.Ingest
 {
+    public sealed class TaxDataSnapshotIngestor
+    {
+        public async Task<TaxDataSnapshot?> LoadAsync(AppSettings settings)
+        {
+            try
+            {
+                var ratesUrl = await DataSource.GetTaxRatesURLAsync(settings.ConnectionStrings.BaseDataUrl);
+                var rates = await DataSource.TryIngestTaxRatesAsync(ratesUrl);
+                if (rates.Count == 0)
+                {
+                    Log.Fatal("[Ingest] Tax rates dataset is empty.");
+                    return null;
+                }
+
+                if (!settings.EnableLegacy)
+                {
+                    return new TaxDataSnapshot(
+                        rates,
+                        new ShortZip[] { }.ToFrozenSet(),
+                        new AddressRange[] { }.ToFrozenSet(),
+                        false);
+                }
+
+                var zipsUrl = await DataSource.GetZipsURLAsync(settings.ConnectionStrings.BaseDataUrl);
+                var zips = await DataSource.TryIngestShortZipCodesAsync(zipsUrl);
+                if (zips.Count == 0)
+                {
+                    Log.Fatal("[Ingest] Short ZIP dataset is empty.");
+                    return null;
+                }
+
+                var addressesUrl = await DataSource.GetAddressesURLAsync(settings.ConnectionStrings.BaseDataUrl);
+                var addresses = await DataSource.TryIngestAddressesAsync(addressesUrl);
+                if (addresses.Count == 0)
+                {
+                    Log.Fatal("[Ingest] Address range dataset is empty.");
+                    return null;
+                }
+
+                return new TaxDataSnapshot(rates, zips, addresses, true);
+            }
+            catch (Exception ex)
+            {
+                Log.Fatal("[Ingest] Transactional snapshot load failed.");
+                Log.Fatal(ex.Message);
+                return null;
+            }
+        }
+    }
+
+    public sealed class QuarterlySnapshotReloadService : BackgroundService
+    {
+        private static readonly TimeSpan ReloadInterval = TimeSpan.FromHours(24);
+        private readonly TaxDataSnapshotStore store;
+        private readonly AppSettings settings;
+        private readonly TaxDataSnapshotIngestor ingestor;
+
+        public QuarterlySnapshotReloadService(
+            TaxDataSnapshotStore store,
+            AppSettings settings,
+            TaxDataSnapshotIngestor ingestor)
+        {
+            this.store = store;
+            this.settings = settings;
+            this.ingestor = ingestor;
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                await Task.Delay(ReloadInterval, stoppingToken);
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var candidate = await ingestor.LoadAsync(settings);
+                if (candidate is not null)
+                {
+                    store.TryActivate(candidate);
+                    Log.Information("[Ingest] Quarterly snapshot reload completed.");
+                }
+                else
+                {
+                    Log.Warning("[Ingest] Quarterly snapshot reload failed; preserving the last valid snapshot.");
+                }
+            }
+        }
+    }
+
     public class DataSource
     {
         public static async Task<string> GetTaxRatesURLAsync(string baseUrl)

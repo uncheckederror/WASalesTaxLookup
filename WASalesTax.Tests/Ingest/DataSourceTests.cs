@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using Flurl.Http.Testing;
 using SalesTax.Ingest;
+using SalesTax.Models;
 using SalesTax.Parsing;
 using Xunit;
 
@@ -447,6 +448,53 @@ namespace WASalesTax.Tests.Ingest
             var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/layout_addresses.zip");
 
             Assert.Equal(2, result.Count);
+        }
+
+        [Fact]
+        public async Task TaxDataSnapshotIngestor_ModernSuccess_ReturnsCompleteSnapshot()
+        {
+            var period = new Period(DateTime.Now);
+            var csvContent =
+                "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                "Seattle,49,0.065,0.035,0.0,0.10,20260101,20261231\n";
+            using var server = new SimpleHttpFileServer(
+                CreateZipBytes($"Rates_{period.Year.ToString()[2..]}Q{period.PeriodNumber}.csv", csvContent));
+            var ingestor = new TaxDataSnapshotIngestor();
+
+            var snapshot = await ingestor.LoadAsync(new AppSettings
+            {
+                EnableLegacy = false,
+                ConnectionStrings = { BaseDataUrl = server.BaseUrl }
+            });
+
+            Assert.NotNull(snapshot);
+            Assert.True(snapshot.TaxRates.TryGetValue(49, out _));
+            Assert.Empty(snapshot.ZipCodes);
+            Assert.Empty(snapshot.AddressRanges);
+            Assert.False(snapshot.EnableLegacy);
+        }
+
+        [Fact]
+        public async Task TaxDataSnapshotIngestor_PartialLegacyFailure_ReturnsNull()
+        {
+            using var ms = new MemoryStream();
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            {
+                var entry = archive.CreateEntry("zips.csv");
+                using var stream = entry.Open();
+                stream.Write(Encoding.UTF8.GetBytes("98101,foo\n"));
+            }
+            ms.Position = 0;
+            using var server = new SimpleHttpFileServer(ms.ToArray());
+            var ingestor = new TaxDataSnapshotIngestor();
+
+            var snapshot = await ingestor.LoadAsync(new AppSettings
+            {
+                EnableLegacy = true,
+                ConnectionStrings = { BaseDataUrl = server.BaseUrl }
+            });
+
+            Assert.Null(snapshot);
         }
 
         [Fact]
