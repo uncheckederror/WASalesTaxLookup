@@ -57,8 +57,15 @@ if (builder.Environment.IsEnvironment("Testing"))
         {
             new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "")
         }.ToFrozenSet(),
-        typedConfig.EnableLegacy);
-    snapshotStore.Activate(testSnapshot);
+        typedConfig.EnableLegacy,
+        new TaxSnapshotMetadata(
+            Period.CurrentPeriod().PeriodLit,
+            Period.CurrentPeriod().PeriodLit,
+            null,
+            null,
+            null,
+            DateTimeOffset.UtcNow));
+    snapshotStore.TryActivate(testSnapshot);
 
     builder.Services.AddSingleton(testSnapshot.TaxRates);
     builder.Services.AddSingleton(testSnapshot.ZipCodes);
@@ -69,7 +76,7 @@ else
     var candidate = await snapshotIngestor.LoadAsync(typedConfig);
     if (candidate is not null)
     {
-        snapshotStore.Activate(candidate);
+        snapshotStore.TryActivate(candidate);
         builder.Services.AddSingleton(candidate.TaxRates);
         builder.Services.AddSingleton(candidate.ZipCodes);
         builder.Services.AddSingleton(candidate.AddressRanges);
@@ -146,10 +153,44 @@ app.MapGet("/health/live", () => Results.Ok(new { status = "live" }))
 app.MapGet("/health/ready", ([FromServices] TaxDataSnapshotStore SnapshotStore) =>
 {
     return SnapshotStore.IsReady
-        ? Results.Ok(new { status = "ready" })
-        : Results.Json(new { status = "not_ready" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        ? Results.Ok(new
+        {
+            status = "ready",
+            ingestedQuarter = SnapshotStore.Current.Metadata?.IngestedQuarter,
+            effectivePeriod = SnapshotStore.Current.Metadata?.EffectivePeriod,
+            taxRatesSourceUrl = SnapshotStore.Current.Metadata?.TaxRatesSourceUrl,
+            zipCodesSourceUrl = SnapshotStore.Current.Metadata?.ZipCodesSourceUrl,
+            addressRangesSourceUrl = SnapshotStore.Current.Metadata?.AddressRangesSourceUrl,
+            lastSuccessfulIngestUtc = SnapshotStore.Current.Metadata?.LastSuccessfulIngestUtc
+        })
+        : Results.Json(new
+        {
+            status = "not_ready",
+            ingestedQuarter = (string?)null,
+            effectivePeriod = (string?)null,
+            lastSuccessfulIngestUtc = (DateTimeOffset?)null
+        }, statusCode: StatusCodes.Status503ServiceUnavailable);
 })
     .WithName("Readiness")
+    .WithTags("Health")
+    .ExcludeFromDescription();
+
+app.MapGet("/health/status", ([FromServices] TaxDataSnapshotStore SnapshotStore) =>
+{
+    var snapshot = SnapshotStore.Current;
+    var metadata = snapshot.Metadata;
+    return Results.Ok(new
+    {
+        status = SnapshotStore.IsReady ? "ready" : "not_ready",
+        ingestedQuarter = metadata?.IngestedQuarter,
+        effectivePeriod = metadata?.EffectivePeriod,
+        taxRatesSourceUrl = metadata?.TaxRatesSourceUrl,
+        zipCodesSourceUrl = metadata?.ZipCodesSourceUrl,
+        addressRangesSourceUrl = metadata?.AddressRangesSourceUrl,
+        lastSuccessfulIngestUtc = metadata?.LastSuccessfulIngestUtc
+    });
+})
+    .WithName("Status")
     .WithTags("Health")
     .ExcludeFromDescription();
 
@@ -407,7 +448,8 @@ public static class Endpoints
             else if (string.IsNullOrWhiteSpace(addr) && zip.Length == 5)
             {
                 // 5 digit ZIP only, no address provided.
-                if (!TaxRates.TryGetValue(matchingZip.LocationCode, out var rate))
+                if (!TaxRates.TryGetValue(matchingZip.LocationCode, out var rate) ||
+                    !rate.IsEffectiveAt(DateTime.Now))
                 {
                     context.Response.StatusCode = 200;
                     if (useXml)
@@ -447,7 +489,8 @@ public static class Endpoints
                     {
                         var match = relatedAddressRanges.FirstOrDefault();
 
-                        if (!TaxRates.TryGetValue(match.LocationCode, out var rate))
+                        if (!TaxRates.TryGetValue(match.LocationCode, out var rate) ||
+                            !rate.IsEffectiveAt(DateTime.Now))
                         {
                             context.Response.StatusCode = 200;
                             if (useXml)
@@ -532,7 +575,8 @@ public static class Endpoints
                         else
                         {
                             // Return the tax rate for the matching address range.
-                            if (!TaxRates.TryGetValue(match.LocationCode, out var rate))
+                            if (!TaxRates.TryGetValue(match.LocationCode, out var rate) ||
+                                !rate.IsEffectiveAt(DateTime.Now))
                             {
                                 context.Response.StatusCode = 200;
                                 if (useXml)
@@ -709,7 +753,8 @@ public static class Endpoints
             return TypedResults.InternalServerError(new ProblemDetails() { Status = 500, Title = "Failed match address", Type = "Lookup failure", Detail = "Failed to find a valid LOCODE for the coordinates geocoded for the address provided. Please try another address, or reformat the current address." });
         }
 
-        bool matchRate = TaxRates.TryGetValue(LOCODE, out var taxRate);
+        bool matchRate = TaxRates.TryGetValue(LOCODE, out var taxRate) &&
+                         taxRate.IsEffectiveAt(DateTime.Now);
 
         if (!matchRate)
         {

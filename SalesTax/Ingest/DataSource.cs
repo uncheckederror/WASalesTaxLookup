@@ -15,6 +15,19 @@ namespace SalesTax.Ingest
 {
     public sealed class TaxDataSnapshotIngestor
     {
+        private static string? SanitizeSourceUrl(string? sourceUrl)
+        {
+            if (string.IsNullOrWhiteSpace(sourceUrl))
+            {
+                return null;
+            }
+            if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var uri))
+            {
+                return null;
+            }
+            return uri.GetLeftPart(UriPartial.Path);
+        }
+
         public async Task<TaxDataSnapshot?> LoadAsync(AppSettings settings)
         {
             try
@@ -26,6 +39,15 @@ namespace SalesTax.Ingest
                     Log.Fatal("[Ingest] Tax rates dataset is empty.");
                     return null;
                 }
+                var period = Period.CurrentPeriod();
+                var now = DateTimeOffset.UtcNow;
+                var metadata = new TaxSnapshotMetadata(
+                    period.PeriodLit,
+                    period.PeriodLit,
+                    SanitizeSourceUrl(ratesUrl),
+                    null,
+                    null,
+                    now);
 
                 if (!settings.EnableLegacy)
                 {
@@ -33,7 +55,8 @@ namespace SalesTax.Ingest
                         rates,
                         new ShortZip[] { }.ToFrozenSet(),
                         new AddressRange[] { }.ToFrozenSet(),
-                        false);
+                        false,
+                        metadata);
                 }
 
                 var zipsUrl = await DataSource.GetZipsURLAsync(settings.ConnectionStrings.BaseDataUrl);
@@ -52,7 +75,14 @@ namespace SalesTax.Ingest
                     return null;
                 }
 
-                return new TaxDataSnapshot(rates, zips, addresses, true);
+                metadata = metadata with
+                {
+                    ZipCodesSourceUrl = SanitizeSourceUrl(zipsUrl),
+                    AddressRangesSourceUrl = SanitizeSourceUrl(addressesUrl),
+                    LastSuccessfulIngestUtc = DateTimeOffset.UtcNow
+                };
+
+                return new TaxDataSnapshot(rates, zips, addresses, true, metadata);
             }
             catch (Exception ex)
             {
@@ -106,6 +136,24 @@ namespace SalesTax.Ingest
 
     public class DataSource
     {
+            private static void DeleteExistingDownload(string url)
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                {
+                    return;
+                }
+                var fileName = Path.GetFileName(uri.AbsolutePath);
+                if (string.IsNullOrWhiteSpace(fileName))
+                {
+                    return;
+                }
+                var path = Path.Combine(AppContext.BaseDirectory, fileName);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+
         public static async Task<string> GetTaxRatesURLAsync(string baseUrl)
         {
             // Figure out the current period and the filename for the source data from the State.
@@ -125,6 +173,7 @@ namespace SalesTax.Ingest
             {
                 try
                 {
+                    DeleteExistingDownload(ratesUrl);
                     var pathtoFile = await ratesUrl.DownloadFileAsync(AppContext.BaseDirectory);
                     ratesUrlInvalid = false;
                 }
@@ -170,6 +219,7 @@ namespace SalesTax.Ingest
             {
                 try
                 {
+                    DeleteExistingDownload(zipUrl);
                     var pathtoFile = await zipUrl.DownloadFileAsync(AppContext.BaseDirectory);
                     zipUrlInvalid = false;
                 }
@@ -215,6 +265,7 @@ namespace SalesTax.Ingest
             {
                 try
                 {
+                    DeleteExistingDownload(addressUrl);
                     var pathtoFile = await addressUrl.DownloadFileAsync(AppContext.BaseDirectory);
                     addressUrlInvalid = false;
                 }
@@ -250,7 +301,12 @@ namespace SalesTax.Ingest
 
             try
             {
+                DeleteExistingDownload(url);
                 var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
+                {
+                    throw new InvalidDataException("Address archive download is missing or empty.");
+                }
                 var pathToCSV = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile).TrimEnd(['_', '0']) + ".txt");
 
                 var fileTypes = new string[] { ".txt", ".csv" };
@@ -268,6 +324,10 @@ namespace SalesTax.Ingest
                 {
                     ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
                 }
+                if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
+                {
+                    throw new InvalidDataException("Address archive is missing its required CSV/TXT file.");
+                }
 
                 using var reader = Sep.New(',').Reader(o => o with { CreateToString = SepToString.PoolPerCol() }).FromFile(pathToCSV);
 
@@ -279,9 +339,26 @@ namespace SalesTax.Ingest
                     return true;
                 })];
 
+                foreach (var address in addresses)
+                {
+                    if (address.AddressRangeLowerBound is null ||
+                        address.AddressRangeUpperBound is null ||
+                        address.AddressRangeLowerBound > address.AddressRangeUpperBound ||
+                        address.OddOrEven is not ('E' or 'O') ||
+                        string.IsNullOrWhiteSpace(address.Street) ||
+                        address.ZipCode.Length != 5 ||
+                        !address.ZipCode.All(char.IsDigit) ||
+                        string.IsNullOrWhiteSpace(address.Period) ||
+                        address.LocationCode <= 0)
+                    {
+                        throw new InvalidDataException("Address range row contains a blank or invalid required value.");
+                    }
+                }
+
             }
             catch (Exception ex)
             {
+                addresses = [];
                 Log.Fatal("[Ingest] Failed to load Addresses into the database.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
@@ -296,7 +373,12 @@ namespace SalesTax.Ingest
 
             try
             {
+                DeleteExistingDownload(url);
                 var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
+                {
+                    throw new InvalidDataException("Tax-rate archive download is missing or empty.");
+                }
                 var pathToCSV = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + ".csv");
 
                 var fileTypes = new string[] { ".txt", ".csv" };
@@ -314,10 +396,14 @@ namespace SalesTax.Ingest
                 {
                     ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
                 }
+                if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
+                {
+                    throw new InvalidDataException("Tax-rate archive is missing its required CSV file.");
+                }
 
                 using var reader = Sep.New(',').Reader(o => o with { CreateToString = SepToString.PoolPerCol() }).FromFile(pathToCSV);
 
-                rates = reader.ParallelEnumerate((SepReader.Row row, out (int key, TaxRate rate) kv) =>
+                var parsedRates = reader.ParallelEnumerate((SepReader.Row row, out (int key, TaxRate rate) kv) =>
                 {
                     var effDate = DateTime.ParseExact(row["Effective Date"].Span, "yyyyMMdd", CultureInfo.InvariantCulture);
                     var expDate = DateTime.ParseExact(row["Expiration Date"].Span, "yyyyMMdd", CultureInfo.InvariantCulture);
@@ -325,10 +411,31 @@ namespace SalesTax.Ingest
                         row["Local"].Parse<double>(), row["RTA"].Parse<double>(), row["Rate"].Parse<double>(), effDate, expDate);
                     kv = (rate.LocationCode, rate);
                     return true;
-                }).ToDictionary();
+                }).ToArray();
+
+                var locationCodes = new HashSet<int>();
+                foreach (var kv in parsedRates)
+                {
+                    if (string.IsNullOrWhiteSpace(kv.rate.Name) ||
+                        kv.rate.LocationCode <= 0 ||
+                        kv.rate.EffectiveDate > kv.rate.ExpirationDate ||
+                        kv.rate.State < 0 ||
+                        kv.rate.Local < 0 ||
+                        kv.rate.RTA < 0 ||
+                        kv.rate.Rate < 0)
+                    {
+                        throw new InvalidDataException("Tax rate row contains a blank or invalid required value.");
+                    }
+                    if (!locationCodes.Add(kv.rate.LocationCode))
+                    {
+                        throw new InvalidDataException($"Duplicate tax location code: {kv.rate.LocationCode}");
+                    }
+                    rates[kv.key] = kv.rate;
+                }
             }
             catch (Exception ex)
             {
+                rates = [];
                 Log.Fatal("[Ingest] Failed to load Tax Rates into memory.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
@@ -344,7 +451,12 @@ namespace SalesTax.Ingest
 
             try
             {
+                DeleteExistingDownload(url);
                 var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
+                {
+                    throw new InvalidDataException("Short-ZIP archive download is missing or empty.");
+                }
 
                 var fileName = string.Empty;
 
@@ -354,6 +466,10 @@ namespace SalesTax.Ingest
                 {
                     //since there is only one entry grab the first
                     var entry = archive.Entries.FirstOrDefault();
+                    if (entry is null || entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.Length == 0)
+                    {
+                        throw new InvalidDataException("Short-ZIP archive does not contain a usable file.");
+                    }
                     //the relative path of the entry in the zip archive
                     fileName = entry?.FullName ?? string.Empty;
                 }
@@ -363,6 +479,10 @@ namespace SalesTax.Ingest
                 {
                     ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
                 }
+                if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
+                {
+                    throw new InvalidDataException("Short-ZIP archive is missing its required CSV file.");
+                }
 
                 using var reader = Sep.New(',').Reader(o => o with { HasHeader = false, CreateToString = SepToString.PoolPerCol() }).FromFile(pathToCSV);
 
@@ -371,9 +491,20 @@ namespace SalesTax.Ingest
                     local = new ShortZip(row[0].ToString(), row[3].Parse<int>());
                     return true;
                 })];
+
+                foreach (var zip in zips)
+                {
+                    if (zip.Zip.Length != 5 ||
+                        !zip.Zip.All(char.IsDigit) ||
+                        zip.LocationCode <= 0)
+                    {
+                        throw new InvalidDataException($"Blank, malformed, or duplicate short ZIP: {zip.Zip}");
+                    }
+                }
             }
             catch (Exception ex)
             {
+                zips = [];
                 Log.Fatal("[Ingest] Failed to load Short Zip Codes into memory.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");

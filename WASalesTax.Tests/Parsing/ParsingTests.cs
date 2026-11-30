@@ -538,4 +538,25 @@ public class ParsingTests
         Assert.Throws<Exception>(
             () => new AddressToken("invalid", LexTokenType.ADDRLEX_EOF));
     }
+
+    [Theory]
+    [InlineData("2025-01-01", "2025-12-31", true)]
+    [InlineData("2025-01-01", "2025-06-01", true)]
+    [InlineData("2026-01-01", "2026-12-31", false)]
+    [InlineData("2024-01-01", "2024-12-31", false)]
+    public void TaxRate_IsEffectiveAt_UsesInclusiveRange(string effective, string expiration, bool expected)
+    {
+        var now = new DateTime(2025, 6, 1);
+        var rate = new TaxRate(
+            "Test",
+            42,
+            0.065,
+            0.019,
+            0,
+            0.084,
+            DateTime.Parse(effective),
+            DateTime.Parse(expiration));
+
+        Assert.Equal(expected, rate.IsEffectiveAt(now));
+    }
 }

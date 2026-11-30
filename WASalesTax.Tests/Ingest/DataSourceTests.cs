@@ -324,6 +324,44 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public async Task TryIngestTaxRatesAsync_BlankNameOrInvalidDateRange_ReturnsEmptyDictionary()
+        {
+            var csvContent =
+                "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                ",50,0.065,0.035,0.0,0.10,20260101,20261231\n" +
+                "Seattle,51,0.065,0.035,0.0,0.10,20261231,20260101\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
+
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip");
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestShortZipCodesAsync_MalformedLocationCode_ReturnsEmptySet()
+        {
+            var csvContent = "98101,foo,bar,0\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("malformed-location-zips.csv", csvContent));
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/malformed-location-zips.zip");
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestAddressesAsync_BlankRequiredField_ReturnsEmptySet()
+        {
+            var csvContent =
+                "ADDR_LOW,ADDR_HIGH,ODD_EVEN,STREET,ZIP,PLUS4,PERIOD,CODE,RTA,PTBA_NAME,CEZ_NAME\n" +
+                "1,100,E,,98101,,Q1,50,N,PTBA,CEZ\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("blank-addresses.txt", csvContent));
+
+            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/blank-addresses.zip");
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
         public async Task TryIngestShortZipCodesAsync_EmptyZip_ReturnsEmptySet()
         {
             using var ms = new MemoryStream();

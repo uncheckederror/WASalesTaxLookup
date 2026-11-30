@@ -27,5 +27,11 @@ namespace SalesTax.Models
         {
             return $"<rate name=\"{Name}\" code=\"{LocationCode}\" staterate=\"{State.ToString().TrimStart('0')}\" localrate=\"{Local.ToString().TrimStart('0')}\" />";
         }
+
+        public bool IsEffectiveAt(DateTime timestamp)
+        {
+            var date = timestamp.Date;
+            return EffectiveDate.Date <= date && date <= ExpirationDate.Date;
+        }
     }
 }

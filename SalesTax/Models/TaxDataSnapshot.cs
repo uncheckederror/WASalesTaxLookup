@@ -3,11 +3,20 @@ using SalesTax.Models;
 
 namespace SalesTax.Models;
 
+public sealed record TaxSnapshotMetadata(
+    string IngestedQuarter,
+    string EffectivePeriod,
+    string? TaxRatesSourceUrl,
+    string? ZipCodesSourceUrl,
+    string? AddressRangesSourceUrl,
+    DateTimeOffset LastSuccessfulIngestUtc);
+
 public sealed record TaxDataSnapshot(
     FrozenDictionary<int, TaxRate> TaxRates,
     FrozenSet<ShortZip> ZipCodes,
     FrozenSet<AddressRange> AddressRanges,
-    bool EnableLegacy = false);
+    bool EnableLegacy = false,
+    TaxSnapshotMetadata? Metadata = null);
 
 public sealed class TaxDataSnapshotStore
 {
@@ -44,12 +53,7 @@ public sealed class TaxDataSnapshotStore
     public void Activate(TaxDataSnapshot candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);
-
-        lock (sync)
-        {
-            snapshot = candidate;
-            isReady = true;
-        }
+        TryActivate(candidate);
     }
 
     public bool TryActivate(TaxDataSnapshot candidate)
@@ -64,6 +68,23 @@ public sealed class TaxDataSnapshotStore
             }
             if (candidate.EnableLegacy &&
                 (candidate.ZipCodes.Count == 0 || candidate.AddressRanges.Count == 0))
+            {
+                return false;
+            }
+            var now = DateTime.Now;
+            var hasActiveRate = false;
+            foreach (var rate in candidate.TaxRates.Values)
+            {
+                if (rate.EffectiveDate > rate.ExpirationDate)
+                {
+                    return false;
+                }
+                if (rate.EffectiveDate <= now && now <= rate.ExpirationDate)
+                {
+                    hasActiveRate = true;
+                }
+            }
+            if (!hasActiveRate)
             {
                 return false;
             }

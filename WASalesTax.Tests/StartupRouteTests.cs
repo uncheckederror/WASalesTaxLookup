@@ -81,9 +81,15 @@ public class StartupRouteTests
 
         var live = await client.GetAsync("/health/live");
         var ready = await client.GetAsync("/health/ready");
+        var status = await client.GetAsync("/health/status");
 
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        var statusBody = await status.Content.ReadAsStringAsync();
+        Assert.Contains("\"status\":\"ready\"", statusBody);
+        Assert.Contains("effectivePeriod", statusBody);
+        Assert.Contains("lastSuccessfulIngestUtc", statusBody);
     }
 
     [Fact]
@@ -92,7 +98,7 @@ public class StartupRouteTests
         var store = new SalesTax.Models.TaxDataSnapshotStore();
         Assert.False(store.IsReady);
 
-        var rate = new SalesTax.Models.TaxRate("Test", 42, 0.065, 0.019, 0, 0.084, System.DateTime.Now, System.DateTime.Now);
+        var rate = new SalesTax.Models.TaxRate("Test", 42, 0.065, 0.019, 0, 0.084, System.DateTime.Now, new System.DateTime(2100, 12, 31));
         var valid = new SalesTax.Models.TaxDataSnapshot(
             new Dictionary<int, SalesTax.Models.TaxRate> { { 42, rate } }.ToFrozenDictionary(),
             new[] { new SalesTax.Models.ShortZip("98501", 42) }.ToFrozenSet(),
@@ -118,6 +124,22 @@ public class StartupRouteTests
             true);
 
         Assert.False(store.TryActivate(partialLegacy));
+        Assert.Same(active, store.Current);
+
+        var expired = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate>
+            {
+                {
+                    43,
+                    new SalesTax.Models.TaxRate("Expired", 43, 0.065, 0.019, 0, 0.084,
+                        new System.DateTime(2020, 1, 1),
+                        new System.DateTime(2020, 12, 31))
+                }
+            }.ToFrozenDictionary(),
+            new SalesTax.Models.ShortZip[] { }.ToFrozenSet(),
+            new SalesTax.Models.AddressRange[] { }.ToFrozenSet());
+
+        Assert.False(store.TryActivate(expired));
         Assert.Same(active, store.Current);
     }
 
