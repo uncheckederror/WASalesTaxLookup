@@ -193,6 +193,19 @@ namespace SalesTax.Ingest
             }
         }
 
+        private static bool IsSafeArchiveEntryName(string entryName)
+        {
+            if (string.IsNullOrWhiteSpace(entryName) ||
+                entryName.Contains(':'))
+            {
+                return false;
+            }
+
+            return entryName
+                .Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+                .All(segment => !string.Equals(segment, "..", StringComparison.Ordinal));
+        }
+
         public static async Task<string> GetTaxRatesURLAsync(string baseUrl)
         {
             // Figure out the current period and the filename for the source data from the State.
@@ -516,27 +529,28 @@ namespace SalesTax.Ingest
                     throw new InvalidDataException("Short-ZIP archive download is missing or empty.");
                 }
 
-                var fileName = string.Empty;
+                var pathToCSV = Path.Combine(AppContext.BaseDirectory, "short_zip_codes.csv");
+                if (File.Exists(pathToCSV))
+                {
+                    File.Delete(pathToCSV);
+                }
 
-                // https://stackoverflow.com/questions/47973286/get-the-filename-of-a-file-that-was-created-through-zipfile-extracttodirectory
-                //open archive
                 using (var archive = ZipFile.OpenRead(pathtoFile))
                 {
-                    //since there is only one entry grab the first
                     var entry = archive.Entries.FirstOrDefault();
-                    if (entry is null || entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.Length == 0)
+                    if (entry is null ||
+                        entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
+                        entry.Length == 0 ||
+                        !IsSafeArchiveEntryName(entry.FullName))
                     {
                         throw new InvalidDataException("Short-ZIP archive does not contain a usable file.");
                     }
-                    //the relative path of the entry in the zip archive
-                    fileName = entry?.FullName ?? string.Empty;
-                }
-                var pathToCSV = Path.Combine(AppContext.BaseDirectory, fileName);
 
-                if (!File.Exists(pathToCSV))
-                {
-                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
+                    using var source = entry.Open();
+                    using var destination = File.Create(pathToCSV);
+                    source.CopyTo(destination);
                 }
+
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
                     throw new InvalidDataException("Short-ZIP archive is missing its required CSV file.");
