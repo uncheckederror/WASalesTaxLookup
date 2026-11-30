@@ -44,5 +44,5 @@ steps:
 - task: PublishPipelineArtifact@1
   inputs:
     artifactName: 'Coverage'
-    targetPath: '$(Build.ArtifactStagingDirectory)/TestResults'
+    targetPath: '$(Agent.TempDirectory)'
     publishLocation: 'pipeline'
