@@ -32,8 +32,22 @@ namespace SalesTax.Ingest
         {
             try
             {
-                var ratesUrl = await DataSource.GetTaxRatesURLAsync(settings.ConnectionStrings.BaseDataUrl);
-                var rates = await DataSource.TryIngestTaxRatesAsync(ratesUrl);
+                var cacheDirectory = string.IsNullOrWhiteSpace(settings.Ingest.CacheDirectory)
+                    ? null
+                    : settings.Ingest.CacheDirectory;
+                var refreshIntervalHours = Math.Max(1, settings.Ingest.RefreshIntervalHours);
+                var usePreIngestedArchives = settings.Ingest.UsePreIngestedArchives;
+
+                var ratesUrl = await DataSource.GetTaxRatesURLAsync(
+                    settings.ConnectionStrings.BaseDataUrl,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives);
+                var rates = await DataSource.TryIngestTaxRatesAsync(
+                    ratesUrl,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives);
                 if (rates.Count == 0)
                 {
                     Log.Fatal("[Ingest] Tax rates dataset is empty.");
@@ -59,16 +73,32 @@ namespace SalesTax.Ingest
                         metadata);
                 }
 
-                var zipsUrl = await DataSource.GetZipsURLAsync(settings.ConnectionStrings.BaseDataUrl);
-                var zips = await DataSource.TryIngestShortZipCodesAsync(zipsUrl);
+                var zipsUrl = await DataSource.GetZipsURLAsync(
+                    settings.ConnectionStrings.BaseDataUrl,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives);
+                var zips = await DataSource.TryIngestShortZipCodesAsync(
+                    zipsUrl,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives);
                 if (zips.Count == 0)
                 {
                     Log.Fatal("[Ingest] Short ZIP dataset is empty.");
                     return null;
                 }
 
-                var addressesUrl = await DataSource.GetAddressesURLAsync(settings.ConnectionStrings.BaseDataUrl);
-                var addresses = await DataSource.TryIngestAddressesAsync(addressesUrl);
+                var addressesUrl = await DataSource.GetAddressesURLAsync(
+                    settings.ConnectionStrings.BaseDataUrl,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives);
+                var addresses = await DataSource.TryIngestAddressesAsync(
+                    addressesUrl,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives);
                 if (addresses.Count == 0)
                 {
                     Log.Fatal("[Ingest] Address range dataset is empty.");
@@ -95,10 +125,10 @@ namespace SalesTax.Ingest
 
     public sealed class QuarterlySnapshotReloadService : BackgroundService
     {
-        private static readonly TimeSpan ReloadInterval = TimeSpan.FromHours(24);
         private readonly TaxDataSnapshotStore store;
         private readonly AppSettings settings;
         private readonly TaxDataSnapshotIngestor ingestor;
+        private readonly TimeSpan reloadInterval;
 
         public QuarterlySnapshotReloadService(
             TaxDataSnapshotStore store,
@@ -108,13 +138,14 @@ namespace SalesTax.Ingest
             this.store = store;
             this.settings = settings;
             this.ingestor = ingestor;
+            reloadInterval = TimeSpan.FromHours(Math.Max(1, settings.Ingest.RefreshIntervalHours));
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                await Task.Delay(ReloadInterval, stoppingToken);
+                await Task.Delay(reloadInterval, stoppingToken);
                 if (stoppingToken.IsCancellationRequested)
                 {
                     break;
@@ -136,6 +167,52 @@ namespace SalesTax.Ingest
 
     public class DataSource
     {
+        private static async Task<string?> TryCacheOrDownloadAsync(
+            string url,
+            string? cacheDirectory,
+            int refreshIntervalHours,
+            bool usePreIngestedArchives)
+        {
+            if (string.IsNullOrWhiteSpace(cacheDirectory))
+            {
+                return null;
+            }
+
+            Directory.CreateDirectory(cacheDirectory);
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                return null;
+            }
+            var fileName = Path.GetFileName(uri.AbsolutePath);
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return null;
+            }
+            var cachePath = Path.Combine(cacheDirectory, fileName);
+            if (usePreIngestedArchives &&
+                File.Exists(cachePath))
+            {
+                var age = DateTimeOffset.UtcNow - new DateTimeOffset(File.GetLastWriteTimeUtc(cachePath), TimeSpan.Zero);
+                if (age.TotalHours <= Math.Max(1, refreshIntervalHours))
+                {
+                    return cachePath;
+                }
+            }
+
+            try
+            {
+                return await url.DownloadFileAsync(cacheDirectory);
+            }
+            catch
+            {
+                if (usePreIngestedArchives && File.Exists(cachePath))
+                {
+                    return cachePath;
+                }
+                throw;
+            }
+        }
+
             private static void DeleteExistingDownload(string url)
             {
                 if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -206,7 +283,11 @@ namespace SalesTax.Ingest
                 .All(segment => !string.Equals(segment, "..", StringComparison.Ordinal));
         }
 
-        public static async Task<string> GetTaxRatesURLAsync(string baseUrl)
+        public static async Task<string> GetTaxRatesURLAsync(
+            string baseUrl,
+            string? cacheDirectory = null,
+            int refreshIntervalHours = 24,
+            bool usePreIngestedArchives = true)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -225,8 +306,16 @@ namespace SalesTax.Ingest
             {
                 try
                 {
-                    DeleteExistingDownload(ratesUrl);
-                    var pathtoFile = await ratesUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                    var archivePath = await TryCacheOrDownloadAsync(
+                        ratesUrl,
+                        cacheDirectory,
+                        refreshIntervalHours,
+                        usePreIngestedArchives);
+                    if (archivePath is null)
+                    {
+                        DeleteExistingDownload(ratesUrl);
+                        _ = await ratesUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                    }
                     ratesUrlInvalid = false;
                 }
                 catch (FlurlHttpException)
@@ -254,7 +343,11 @@ namespace SalesTax.Ingest
             return ratesUrl;
         }
 
-        public static async Task<string> GetZipsURLAsync(string baseUrl)
+        public static async Task<string> GetZipsURLAsync(
+            string baseUrl,
+            string? cacheDirectory = null,
+            int refreshIntervalHours = 24,
+            bool usePreIngestedArchives = true)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -271,8 +364,16 @@ namespace SalesTax.Ingest
             {
                 try
                 {
-                    DeleteExistingDownload(zipUrl);
-                    var pathtoFile = await zipUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                    var archivePath = await TryCacheOrDownloadAsync(
+                        zipUrl,
+                        cacheDirectory,
+                        refreshIntervalHours,
+                        usePreIngestedArchives);
+                    if (archivePath is null)
+                    {
+                        DeleteExistingDownload(zipUrl);
+                        _ = await zipUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                    }
                     zipUrlInvalid = false;
                 }
                 catch
@@ -300,7 +401,11 @@ namespace SalesTax.Ingest
             return zipUrl;
         }
 
-        public static async Task<string> GetAddressesURLAsync(string baseUrl)
+        public static async Task<string> GetAddressesURLAsync(
+            string baseUrl,
+            string? cacheDirectory = null,
+            int refreshIntervalHours = 24,
+            bool usePreIngestedArchives = true)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -317,8 +422,16 @@ namespace SalesTax.Ingest
             {
                 try
                 {
-                    DeleteExistingDownload(addressUrl);
-                    var pathtoFile = await addressUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                    var archivePath = await TryCacheOrDownloadAsync(
+                        addressUrl,
+                        cacheDirectory,
+                        refreshIntervalHours,
+                        usePreIngestedArchives);
+                    if (archivePath is null)
+                    {
+                        DeleteExistingDownload(addressUrl);
+                        _ = await addressUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                    }
                     addressUrlInvalid = false;
                 }
                 catch
@@ -346,26 +459,38 @@ namespace SalesTax.Ingest
             return addressUrl;
         }
 
-        public static async Task<FrozenSet<AddressRange>> TryIngestAddressesAsync(string url)
+        public static async Task<FrozenSet<AddressRange>> TryIngestAddressesAsync(
+            string url,
+            string? cacheDirectory = null,
+            int refreshIntervalHours = 24,
+            bool usePreIngestedArchives = true)
         {
             // Were using a set here because the lookups occur on multiple keys, not just a single property that we can use to build a dictionary.
             List<AddressRange> addresses = [];
 
             try
             {
-                DeleteExistingDownload(url);
-                var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                var extractionDirectory = string.IsNullOrWhiteSpace(cacheDirectory)
+                    ? AppContext.BaseDirectory
+                    : cacheDirectory;
+                Directory.CreateDirectory(extractionDirectory);
+                var pathtoFile = await TryCacheOrDownloadAsync(
+                    url,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives)
+                    ?? await url.DownloadFileAsync(extractionDirectory);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
                     throw new InvalidDataException("Address archive download is missing or empty.");
                 }
-                var pathToCSV = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile).TrimEnd(['_', '0']) + ".txt");
+                var pathToCSV = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile).TrimEnd(['_', '0']) + ".txt");
 
                 var fileTypes = new string[] { ".txt", ".csv" };
                 // If a file with the same name already exists it will break the downloading process, so we need to make sure they are deleted.
                 foreach (var type in fileTypes)
                 {
-                    var filePath = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + type);
+                    var filePath = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + type);
                     if (File.Exists(filePath))
                     {
                         File.Delete(filePath);
@@ -374,7 +499,7 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, extractionDirectory);
                 }
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
@@ -419,25 +544,37 @@ namespace SalesTax.Ingest
             return addresses.ToFrozenSet();
         }
 
-        public static async Task<FrozenDictionary<int, TaxRate>> TryIngestTaxRatesAsync(string url)
+        public static async Task<FrozenDictionary<int, TaxRate>> TryIngestTaxRatesAsync(
+            string url,
+            string? cacheDirectory = null,
+            int refreshIntervalHours = 24,
+            bool usePreIngestedArchives = true)
         {
             Dictionary<int, TaxRate> rates = [];
 
             try
             {
-                DeleteExistingDownload(url);
-                var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                var extractionDirectory = string.IsNullOrWhiteSpace(cacheDirectory)
+                    ? AppContext.BaseDirectory
+                    : cacheDirectory;
+                Directory.CreateDirectory(extractionDirectory);
+                var pathtoFile = await TryCacheOrDownloadAsync(
+                    url,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives)
+                    ?? await url.DownloadFileAsync(extractionDirectory);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
                     throw new InvalidDataException("Tax-rate archive download is missing or empty.");
                 }
-                var pathToCSV = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + ".csv");
+                var pathToCSV = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + ".csv");
 
                 var fileTypes = new string[] { ".txt", ".csv" };
                 // If a file with the same name already exists it will break the downloading process, so we need to make sure they are deleted.
                 foreach (var type in fileTypes)
                 {
-                    var filePath = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + type);
+                    var filePath = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + type);
                     if (File.Exists(filePath))
                     {
                         File.Delete(filePath);
@@ -446,7 +583,7 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, extractionDirectory);
                 }
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
@@ -515,21 +652,33 @@ namespace SalesTax.Ingest
             return rates.ToFrozenDictionary();
         }
 
-        public static async Task<FrozenSet<ShortZip>> TryIngestShortZipCodesAsync(string url)
+        public static async Task<FrozenSet<ShortZip>> TryIngestShortZipCodesAsync(
+            string url,
+            string? cacheDirectory = null,
+            int refreshIntervalHours = 24,
+            bool usePreIngestedArchives = true)
         {
             // Were using a set here because the lookups occur on multiple keys, not just a single property that we can use to build a dictionary.
             List<ShortZip> zips = [];
 
             try
             {
-                DeleteExistingDownload(url);
-                var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                var extractionDirectory = string.IsNullOrWhiteSpace(cacheDirectory)
+                    ? AppContext.BaseDirectory
+                    : cacheDirectory;
+                Directory.CreateDirectory(extractionDirectory);
+                var pathtoFile = await TryCacheOrDownloadAsync(
+                    url,
+                    cacheDirectory,
+                    refreshIntervalHours,
+                    usePreIngestedArchives)
+                    ?? await url.DownloadFileAsync(extractionDirectory);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
                     throw new InvalidDataException("Short-ZIP archive download is missing or empty.");
                 }
 
-                var pathToCSV = Path.Combine(AppContext.BaseDirectory, "short_zip_codes.csv");
+                var pathToCSV = Path.Combine(extractionDirectory, "short_zip_codes.csv");
                 if (File.Exists(pathToCSV))
                 {
                     File.Delete(pathToCSV);
@@ -579,9 +728,6 @@ namespace SalesTax.Ingest
                         {
                             continue;
                         }
-                        // Short-ZIP data can contain multiple jurisdiction codes for one ZIP.
-                        // DOR's 5-digit ZIP compatibility lookup deterministically expects
-                        // the lowest location code when multiple codes are present.
                         zipMappings[zip.Zip] = Math.Min(existingLocationCode, zip.LocationCode);
                     }
                     else

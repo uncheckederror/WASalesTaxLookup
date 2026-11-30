@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish Linux
+        run: dotnet publish SalesTax/SalesTax.csproj -c Release -r linux-x64 --self-contained false -o artifacts/linux
+      - name: Publish Windows
+        run: dotnet publish SalesTax/SalesTax.csproj -c Release -r win-x64 --self-contained false -o artifacts/windows
+      - name: Package Linux
+        run: tar -C artifacts/linux -czf SalesTax-linux-x64.tar.gz .
+      - name: Package Windows
+        run: cd artifacts/windows && zip -r ../../SalesTax-win-x64.zip .
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SalesTax-linux-x64.tar.gz
+            SalesTax-win-x64.zip

@@ -40,5 +40,28 @@ public class AppSettingsTests
         Assert.Equal(string.Empty, settings.ConnectionStrings.BaseDataUrl);
         Assert.Equal(string.Empty, settings.ConnectionStrings.GeocodingServiceBaseURL);
         Assert.Equal(string.Empty, settings.ConnectionStrings.LOCODELookupBaseURL);
+        Assert.Equal(24, settings.Ingest.RefreshIntervalHours);
+        Assert.True(settings.Ingest.UsePreIngestedArchives);
+        Assert.Equal(string.Empty, settings.Ingest.CacheDirectory);
+    }
+
+    [Fact]
+    public void IngestSettings_BindFromEnvironmentStyleKeys()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Ingest:CacheDirectory"] = "/var/cache/salestax",
+                ["Ingest:RefreshIntervalHours"] = "6",
+                ["Ingest:UsePreIngestedArchives"] = "false"
+            })
+            .Build();
+        var settings = new AppSettings();
+
+        configuration.Bind(settings);
+
+        Assert.Equal("/var/cache/salestax", settings.Ingest.CacheDirectory);
+        Assert.Equal(6, settings.Ingest.RefreshIntervalHours);
+        Assert.False(settings.Ingest.UsePreIngestedArchives);
     }
 }

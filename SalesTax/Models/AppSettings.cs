@@ -5,6 +5,7 @@
     {
         public Connectionstrings ConnectionStrings { get; set; } = new();
         public bool EnableLegacy { get; set; } = false;
+        public IngestSettings Ingest { get; set; } = new();
     }
 
     public class Connectionstrings
@@ -13,5 +14,12 @@
         public string BaseDataUrl { get; set; } = string.Empty;
         public string GeocodingServiceBaseURL { get; set; } = string.Empty;
         public string LOCODELookupBaseURL { get; set; } = string.Empty;
+    }
+
+    public class IngestSettings
+    {
+        public string CacheDirectory { get; set; } = string.Empty;
+        public int RefreshIntervalHours { get; set; } = 24;
+        public bool UsePreIngestedArchives { get; set; } = true;
     }
 }

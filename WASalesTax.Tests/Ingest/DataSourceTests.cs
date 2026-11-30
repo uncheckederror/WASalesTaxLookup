@@ -645,6 +645,34 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public async Task TryIngestTaxRatesAsync_FreshCacheDirectory_ReturnsCachedRates()
+        {
+            var tempDirectory = Path.Combine(Path.GetTempPath(), "salestax-cache-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                var csvContent =
+                    "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                    $"Seattle,60,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
+                var cacheArchive = Path.Combine(tempDirectory, "rates.zip");
+                await File.WriteAllBytesAsync(cacheArchive, CreateZipBytes("rates.csv", csvContent));
+
+                var result = await DataSource.TryIngestTaxRatesAsync(
+                    "http://127.0.0.1:9/rates.zip",
+                    tempDirectory,
+                    24,
+                    true);
+
+                Assert.True(result.TryGetValue(60, out var rate));
+                Assert.Equal("Seattle", rate.Name);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+
+        [Fact]
         public async Task TryIngestShortZipCodesAsync_DirectoryEntryOnly_ReturnsEmptySet()
         {
             using var ms = new MemoryStream();

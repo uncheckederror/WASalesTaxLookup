@@ -1,0 +1,70 @@
+# Self-Hosting WASalesTaxLookup
+
+The application publishes readiness and liveness endpoints:
+
+- `GET /health/live` always reports process liveness.
+- `GET /health/ready` returns 200 only after all required datasets are ingested.
+- `GET /health/status` exposes ingested quarter, effective period, source URLs, and last-success time.
+
+## Docker
+
+Copy `.env.example` to `.env`, adjust values if needed, and start:
+
+```sh
+docker compose up --build -d
+```
+
+The API listens on port `5000` by default. Override the host port with `SALESTAX_PORT`.
+Quarterly archives are stored in the `salestax-cache` volume and may be refreshed every
+`RefreshIntervalHours`.
+
+To check readiness:
+
+```sh
+curl -fsS http://127.0.0.1:5000/health/ready
+```
+
+## Environment variables
+
+ASP.NET Core environment variables use double underscores for nested settings:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ASPNETCORE_URLS` | `http://0.0.0.0:5000` | Kestrel listener |
+| `EnableLegacy` | `true` | Enables legacy AddressRates routes |
+| `ConnectionStrings__BaseDataUrl` | Washington State DOR data directory | Source for ZIP archives |
+| `ConnectionStrings__GeocodingServiceBaseURL` | Washington State geocoder | Address geocoding service |
+| `ConnectionStrings__LOCODELookupBaseURL` | Washington State LOCODE service | Coordinate-to-LOCODE lookup |
+| `Ingest__CacheDirectory` | empty | Optional persistent archive cache directory |
+| `Ingest__RefreshIntervalHours` | `24` | Maximum archive cache age |
+| `Ingest__UsePreIngestedArchives` | `true` | Use valid cached archives if refresh fails |
+
+Environment variables override `appsettings.json` values.
+
+## Linux systemd
+
+Install the published files under `/var/www/SalesTax`, copy `salestax.service` to
+`/etc/systemd/system/salestax.service`, and create `/etc/salestax/salestax.env` with
+environment overrides if needed.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now salestax.service
+sudo systemctl status salestax.service
+```
+
+The unit uses `http://127.0.0.1:5000` by default. An environment file or systemd
+drop-in can override `ASPNETCORE_URLS`.
+
+## Windows service
+
+Publish the app for `win-x64`, install it under `C:\Services\SalesTax`, and configure
+an environment service with `ASPNETCORE_URLS=http://127.0.0.1:5000`.
+The service should start `SalesTax.exe` and use `C:\Services\SalesTax` as its working directory.
+For production Windows hosting, use NSSM or Windows Service tooling and point it at the
+published executable.
+
+## Reverse proxies
+
+Samples are provided in `deploy/nginx/salestax.conf` and `deploy/caddy/Caddyfile`.
+The app should be available only on loopback and the reverse proxy should terminate TLS.
