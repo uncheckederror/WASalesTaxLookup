@@ -56,9 +56,9 @@ namespace SalesTax.Parsing
         /// <param name="d1"></param>
         /// <param name="d2"></param>
         /// <returns></returns>
-        public static bool operator ==(Date d1, Date d2)
+        public static bool operator ==(Date? d1, Date? d2)
         {
-            if (d1 == (object)d2)
+            if (ReferenceEquals(d1, d2))
             {
                 return true;
             }
@@ -75,7 +75,7 @@ namespace SalesTax.Parsing
         /// <param name="d1"></param>
         /// <param name="d2"></param>
         /// <returns></returns>
-        public static bool operator ==(Date d1, DateTime d2)
+        public static bool operator ==(Date? d1, DateTime d2)
         {
             if (d1 is null)
             {
@@ -92,7 +92,7 @@ namespace SalesTax.Parsing
         /// <param name="d1"></param>
         /// <param name="d2"></param>
         /// <returns></returns>
-        public static bool operator !=(Date d1, Date d2)
+        public static bool operator !=(Date? d1, Date? d2)
         {
             if (d1 is null)
             {
@@ -107,11 +107,11 @@ namespace SalesTax.Parsing
         /// <param name="d1"></param>
         /// <param name="d2"></param>
         /// <returns></returns>
-        public static bool operator !=(Date d1, DateTime d2)
+        public static bool operator !=(Date? d1, DateTime d2)
         {
             if (d1 is null)
             {
-                return d2 == DateTime.MinValue;
+                return d2 != DateTime.MinValue;
             }
             return d1.Day != d2.Day || d1.Month != d2.Month || d1.Year != d2.Year;
         }
@@ -121,10 +121,9 @@ namespace SalesTax.Parsing
         /// </summary>
         /// <param name="o"></param>
         /// <returns></returns>
-        public override bool Equals(object o)
+        public override bool Equals(object? o)
         {
-            Date d2 = o as Date;
-            if (d2 == null)
+            if (o is not Date d2)
             {
                 return false;
             }

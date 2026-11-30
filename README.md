@@ -23,16 +23,16 @@ Because .NET 10 is multiplatform this project offers support for Windows and Lin
 # How to use this API
 Read through our [API docs](https://wataxlookup.acceleratenetworks.com/scalar/v1) and make some test requests.
 
-[Documentation on the DOR's existing API]([https://dor.wa.gov/taxes-rates/retail-sales-tax/destination-based-sales-tax-and-streamlined-sales-tax/wa-sales-tax-rate-lookup-url-interface) which applies to this API as well.
+[Documentation on the DOR's existing API](https://dor.wa.gov/taxes-rates/retail-sales-tax/destination-based-sales-tax-and-streamlined-sales-tax/wa-sales-tax-rate-lookup-url-interface) which applies to this API as well.
 
 # How to run this locally
 * Clone this repo
 * Install the [latest version of .NET 10](https://dotnet.microsoft.com/download) on your system
 * Open a shell in your local copy of this repo
-* cd into the WASaleTax folder
+* cd into the SalesTax folder
 * Execute the "dotnet run" command
 * Use a browser navigate to the localhost URL provided in the shell window
-* Optionally view the docs by adding "/swagger" to the localhost URL
+* View the interactive docs at "/scalar/v1"
 
 # Troubleshooting
 All of the data the app requires is ingested on start up. You can verify that everything is working correctly by executing a test request from the API docs. 

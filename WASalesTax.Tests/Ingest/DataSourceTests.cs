@@ -156,7 +156,7 @@ namespace WASalesTax.Tests.Ingest
                 try
                 {
                     var ctx = _listener.EndGetContext(ar);
-                    var payload = _payloadFactory?.Invoke(ctx.Request.RawUrl) ?? _payload;
+                    var payload = _payloadFactory?.Invoke(ctx.Request.RawUrl ?? string.Empty) ?? _payload;
                     ctx.Response.StatusCode = 200;
                     ctx.Response.ContentType = "application/zip";
                     ctx.Response.ContentLength64 = payload.Length;
@@ -389,7 +389,7 @@ namespace WASalesTax.Tests.Ingest
 
             var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/duplicate-mapping-zips.zip");
 
-            Assert.Equal(1, result.Count);
+            Assert.Single(result);
         }
 
         [Fact]

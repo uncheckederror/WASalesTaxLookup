@@ -5,8 +5,9 @@ Description=SalesTax
 Type=simple
 WorkingDirectory=/var/www/SalesTax
 Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
+EnvironmentFile=-/etc/salestax/salestax.env
 ExecStart=/usr/bin/dotnet /var/www/SalesTax/SalesTax.dll
-Restart=always
+Restart=on-failure
 RestartSec=5
 
 [Install]

@@ -60,7 +60,7 @@ public class StartupRouteTests
                 builder.UseEnvironment("Testing");
                 builder.ConfigureAppConfiguration((_, config) =>
                 {
-                    config.AddInMemoryCollection(new Dictionary<string, string>
+                    config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["EnableLegacy"] = "false",
                         ["ConnectionStrings:BaseDataUrl"] = "",
@@ -100,7 +100,7 @@ public class StartupRouteTests
     {
         var empty = new ConfigurationBuilder().Build();
         var configured = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string>
+            .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["urls"] = "http://127.0.0.1:8080"
             })
@@ -114,7 +114,7 @@ public class StartupRouteTests
     public void StartupDefaults_PreservesAspNetCoreUrlsOverride()
     {
         var configured = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string>
+            .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ASPNETCORE_URLS"] = "http://127.0.0.1:8081"
             })
@@ -145,6 +145,7 @@ public class StartupRouteTests
                 Assert.Contains("WorkingDirectory=/var/www/SalesTax", unit);
                 Assert.Contains("ExecStart=/usr/bin/dotnet /var/www/SalesTax/SalesTax.dll", unit);
                 Assert.Contains("ASPNETCORE_URLS=http://127.0.0.1:5000", unit);
+                Assert.Contains("EnvironmentFile=-/etc/salestax/salestax.env", unit);
                 return;
             }
             directory = directory.Parent;
@@ -248,7 +249,7 @@ public class StartupRouteTests
                 builder.UseSetting("EnableLegacy", enableLegacy.ToString());
                 builder.ConfigureAppConfiguration((_, config) =>
                 {
-                    config.AddInMemoryCollection(new Dictionary<string, string>
+                    config.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["EnableLegacy"] = enableLegacy.ToString(),
                         ["ConnectionStrings:BaseDataUrl"] = "",

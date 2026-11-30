@@ -242,8 +242,7 @@ app.MapGet("/GetTaxRate",
         "**Example:** `/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501`")
     .Produces<TaxRate>(StatusCodes.Status200OK)
     .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
-    .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError)
-    .WithOpenApi();
+    .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError);
 
 if (typedConfig.EnableLegacy)
 {
@@ -286,8 +285,7 @@ if (typedConfig.EnableLegacy)
         "- Code 3: Partial match (ZIP only, no address)\n" +
         "- Code 4: Invalid ZIP code\n" +
         "- Code 5: Only 5-digit ZIP provided\n\n" +
-        "**Example:** `/AddressRates.aspx?addr=6500%20Linderson%20Way&city=Olympia&zip=98501&output=xml`")
-    .WithOpenApi();
+        "**Example:** `/AddressRates.aspx?addr=6500%20Linderson%20Way&city=Olympia&zip=98501&output=xml`");
 }
 
 // Exists only to preserve compatibility, not intened for new clients.
@@ -457,24 +455,33 @@ public static class Endpoints
         // Fail fast on invalid zip codes.
         if (!string.IsNullOrWhiteSpace(zip) && (zip.Length == 5 || zip.Length == 9 || zip.Length == 10))
         {
-            ShortZip matchingZip;
+            ShortZip matchingZip = new ShortZip("", 0);
+            string matchingZipKey;
 
             // Find a representitive zip code entry as a starting place.
             switch (zip.Length)
             {
                 case 5:
-                    matchingZip = ZipCodes.FirstOrDefault(x => x.Zip == zip);
+                    matchingZipKey = zip;
                     break;
                 case 9:
-                    matchingZip = ZipCodes.FirstOrDefault(x => x.Zip == zip[..5]);
+                    matchingZipKey = zip[..5];
                     break;
                 case 10:
                     zip = zip.Replace("-", string.Empty);
-                    matchingZip = ZipCodes.FirstOrDefault(x => x.Zip == zip[..5]);
+                    matchingZipKey = zip[..5];
                     break;
                 default:
-                    matchingZip = new ShortZip("",0);
+                    matchingZipKey = "";
                     break;
+            }
+            foreach (var candidate in ZipCodes)
+            {
+                if (candidate.Zip == matchingZipKey)
+                {
+                    matchingZip = candidate;
+                    break;
+                }
             }
 
             // If no zip code if found return an invalid response.
@@ -514,7 +521,7 @@ public static class Endpoints
                 if (useXml)
                 {
                     var relatedAddressRange = AddressRanges.Where(x => x.ZipCode == matchingZip.Zip).FirstOrDefault();
-                    await context.Response.WriteAsync(xmlStart + $"<response loccode=\"{rate.LocationCode}\" localrate=\"{rate.Local.ToString().TrimStart('0')}\" rate=\"{rate.Rate.ToString().TrimStart('0')}\" code=\"5\" xmlns=\"\"><addressline code=\"{rate.LocationCode}\" state=\"WA\" zip=\"{matchingZip.Zip}\" period=\"{Period.CurrentPeriod().PeriodLit}\" rta=\"{relatedAddressRange.RTA}\" ptba=\"\" cez=\"\" />{rate.ToXML()}</response>");
+                    await context.Response.WriteAsync(xmlStart + $"<response loccode=\"{rate.LocationCode}\" localrate=\"{rate.Local.ToString().TrimStart('0')}\" rate=\"{rate.Rate.ToString().TrimStart('0')}\" code=\"5\" xmlns=\"\"><addressline code=\"{rate.LocationCode}\" state=\"WA\" zip=\"{matchingZip.Zip}\" period=\"{Period.CurrentPeriod().PeriodLit}\" rta=\"{relatedAddressRange?.RTA}\" ptba=\"\" cez=\"\" />{rate.ToXML()}</response>");
                 }
                 else
                 {
@@ -534,6 +541,12 @@ public static class Endpoints
                     if (relatedAddressRanges.Count == 1)
                     {
                         var match = relatedAddressRanges.FirstOrDefault();
+                        if (match is null)
+                        {
+                            context.Response.StatusCode = 404;
+                            await context.Response.WriteAsync("LocationCode=-1 Rate=-1 ResultCode=3 debughint=Address not found");
+                            return;
+                        }
 
                         if (!TaxRates.TryGetValue(match.LocationCode, out var rate) ||
                             !rate.IsEffectiveAt(DateTime.Now))
@@ -588,9 +601,10 @@ public static class Endpoints
                     // Parse the street address and find a similar address range.
                     var parsedStreetAddress = new AddressLineTokenizer(addr);
 
-                    if (!string.IsNullOrWhiteSpace(parsedStreetAddress.Street.Lexum))
+                    if (parsedStreetAddress.Street is not null &&
+                        !string.IsNullOrWhiteSpace(parsedStreetAddress.Street.Lexum))
                     {
-                        AddressRange match = default;
+                        AddressRange? match = null;
                         double score = -3;
                         double mscore;
 
@@ -605,7 +619,7 @@ public static class Endpoints
                         }
 
                         // If the score is to low or no match is found fail out.
-                        if (match.LocationCode is 0 || score < -0.1)
+                        if (match is null || match.LocationCode is 0 || score < -0.1)
                         {
                             context.Response.StatusCode = 404;
 
@@ -637,7 +651,10 @@ public static class Endpoints
                             }
                             context.Response.StatusCode = 200;
 
-                            var check = int.TryParse(parsedStreetAddress.House.Lexum, out int houseNumber);
+                            var houseLexum = parsedStreetAddress.House?.Lexum;
+                            int houseNumber = 0;
+                            var check = !string.IsNullOrWhiteSpace(houseLexum) &&
+                                        int.TryParse(houseLexum, out houseNumber);
 
                             if (useXml)
                             {

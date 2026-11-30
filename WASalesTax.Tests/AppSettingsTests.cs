@@ -13,7 +13,7 @@ public class AppSettingsTests
     public void Configuration_BindsEnableLegacy(bool enableLegacy)
     {
         var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string>
+            .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["EnableLegacy"] = enableLegacy.ToString(),
                 ["ConnectionStrings:BaseDataUrl"] = "https://data.test/",
