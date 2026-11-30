@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${SALESTAX_PORT:-5000}:5000"
+      - "127.0.0.1:${SALESTAX_PORT:-5000}:5000"
     environment:
       ASPNETCORE_URLS: http://0.0.0.0:5000
       ASPNETCORE_ENVIRONMENT: Production
@@ -15,6 +15,9 @@ services:
       Ingest__CacheDirectory: /app/cache
       Ingest__RefreshIntervalHours: "${RefreshIntervalHours:-24}"
       Ingest__UsePreIngestedArchives: "${UsePreIngestedArchives:-true}"
+      Ingest__StartupRetryAttempts: "${StartupRetryAttempts:-3}"
+      Ingest__RecoveryRetryAttempts: "${RecoveryRetryAttempts:-3}"
+      Ingest__RetryIntervalMinutes: "${RetryIntervalMinutes:-5}"
     volumes:
       - salestax-cache:/app/cache
     restart: unless-stopped

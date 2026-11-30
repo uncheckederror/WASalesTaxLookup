@@ -37,6 +37,18 @@ public class DeploymentConfigTests
         Assert.Contains("EnvironmentFile=-/etc/salestax/salestax.env", unit);
     }
 
+    [Fact]
+    public void ComposePublishesOnlyLoopbackPort()
+    {
+        var root = FindRepositoryRoot();
+        Assert.NotNull(root);
+
+        var compose = File.ReadAllText(Path.Combine(root!, "docker-compose.yml"));
+
+        Assert.Contains("127.0.0.1:${SALESTAX_PORT:-5000}:5000", compose);
+        Assert.DoesNotContain("- \"${SALESTAX_PORT:-5000}:5000\"", compose);
+    }
+
     private static string? FindRepositoryRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

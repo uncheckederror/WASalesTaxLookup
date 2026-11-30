@@ -14,7 +14,9 @@ Copy `.env.example` to `.env`, adjust values if needed, and start:
 docker compose up --build -d
 ```
 
-The API listens on port `5000` by default. Override the host port with `SALESTAX_PORT`.
+The API listens on loopback port `5000` by default. Compose publishes only
+`127.0.0.1:${SALESTAX_PORT:-5000}` to avoid exposing the container directly;
+put Nginx or Caddy in front for external TLS.
 Quarterly archives are stored in the `salestax-cache` volume and may be refreshed every
 `RefreshIntervalHours`.
 
@@ -38,6 +40,9 @@ ASP.NET Core environment variables use double underscores for nested settings:
 | `Ingest__CacheDirectory` | empty | Optional persistent archive cache directory |
 | `Ingest__RefreshIntervalHours` | `24` | Maximum archive cache age |
 | `Ingest__UsePreIngestedArchives` | `true` | Use valid cached archives if refresh fails |
+| `Ingest__StartupRetryAttempts` | `3` | Bounded startup ingestion retry attempts |
+| `Ingest__RecoveryRetryAttempts` | `3` | Bounded quarterly reload retry attempts |
+| `Ingest__RetryIntervalMinutes` | `5` | Delay between bounded ingestion retries |
 
 Environment variables override `appsettings.json` values.
 

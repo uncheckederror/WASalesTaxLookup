@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
+using SalesTax.Ingest;
 using SalesTax.Models;
 using Xunit;
 
@@ -43,6 +44,9 @@ public class AppSettingsTests
         Assert.Equal(24, settings.Ingest.RefreshIntervalHours);
         Assert.True(settings.Ingest.UsePreIngestedArchives);
         Assert.Equal(string.Empty, settings.Ingest.CacheDirectory);
+        Assert.Equal(3, settings.Ingest.StartupRetryAttempts);
+        Assert.Equal(3, settings.Ingest.RecoveryRetryAttempts);
+        Assert.Equal(5, settings.Ingest.RetryIntervalMinutes);
     }
 
     [Fact]
@@ -63,5 +67,19 @@ public class AppSettingsTests
         Assert.Equal("/var/cache/salestax", settings.Ingest.CacheDirectory);
         Assert.Equal(6, settings.Ingest.RefreshIntervalHours);
         Assert.False(settings.Ingest.UsePreIngestedArchives);
+    }
+
+    [Fact]
+    public void RetryPlan_IsBoundedAndUsesConfiguredMinimums()
+    {
+        var settings = new AppSettings();
+        settings.Ingest.StartupRetryAttempts = 0;
+        settings.Ingest.RecoveryRetryAttempts = 0;
+        settings.Ingest.RetryIntervalMinutes = 0;
+
+        var startupPlan = TaxDataSnapshotIngestor.ResolveRetryPlan(settings);
+
+        Assert.Equal(1, startupPlan.Attempts);
+        Assert.Equal(1, startupPlan.IntervalMinutes);
     }
 }

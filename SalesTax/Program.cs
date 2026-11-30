@@ -85,7 +85,10 @@ if (builder.Environment.IsEnvironment("Testing"))
 }
 else
 {
-    var candidate = await snapshotIngestor.LoadAsync(typedConfig);
+    var candidate = await snapshotIngestor.LoadAsync(
+        typedConfig,
+        typedConfig.Ingest.StartupRetryAttempts,
+        typedConfig.Ingest.RetryIntervalMinutes);
     if (candidate is not null)
     {
         snapshotStore.TryActivate(candidate);

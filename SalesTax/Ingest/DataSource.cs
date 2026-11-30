@@ -15,6 +15,13 @@ namespace SalesTax.Ingest
 {
     public sealed class TaxDataSnapshotIngestor
     {
+        public static (int Attempts, int IntervalMinutes) ResolveRetryPlan(AppSettings settings)
+        {
+            return (
+                Math.Max(1, settings.Ingest.StartupRetryAttempts),
+                Math.Max(1, settings.Ingest.RetryIntervalMinutes));
+        }
+
         private static string? SanitizeSourceUrl(string? sourceUrl)
         {
             if (string.IsNullOrWhiteSpace(sourceUrl))
@@ -28,7 +35,36 @@ namespace SalesTax.Ingest
             return uri.GetLeftPart(UriPartial.Path);
         }
 
-        public async Task<TaxDataSnapshot?> LoadAsync(AppSettings settings)
+        public async Task<TaxDataSnapshot?> LoadAsync(
+            AppSettings settings,
+            int maxAttempts = 1,
+            int retryIntervalMinutes = 5)
+        {
+            maxAttempts = Math.Max(1, maxAttempts);
+            retryIntervalMinutes = Math.Max(1, retryIntervalMinutes);
+
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                var candidate = await LoadOnceAsync(settings);
+                if (candidate is not null)
+                {
+                    return candidate;
+                }
+                if (attempt < maxAttempts)
+                {
+                    Log.Warning(
+                        "[Ingest] Snapshot attempt {Attempt}/{MaxAttempts} failed; retrying in {Minutes} minutes.",
+                        attempt,
+                        maxAttempts,
+                        retryIntervalMinutes);
+                    await Task.Delay(TimeSpan.FromMinutes(retryIntervalMinutes));
+                }
+            }
+
+            return null;
+        }
+
+        private async Task<TaxDataSnapshot?> LoadOnceAsync(AppSettings settings)
         {
             try
             {
@@ -151,7 +187,10 @@ namespace SalesTax.Ingest
                     break;
                 }
 
-                var candidate = await ingestor.LoadAsync(settings);
+                var candidate = await ingestor.LoadAsync(
+                    settings,
+                    settings.Ingest.RecoveryRetryAttempts,
+                    settings.Ingest.RetryIntervalMinutes);
                 if (candidate is not null)
                 {
                     store.TryActivate(candidate);

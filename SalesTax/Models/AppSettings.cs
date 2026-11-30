@@ -21,5 +21,8 @@
         public string CacheDirectory { get; set; } = string.Empty;
         public int RefreshIntervalHours { get; set; } = 24;
         public bool UsePreIngestedArchives { get; set; } = true;
+        public int StartupRetryAttempts { get; set; } = 3;
+        public int RecoveryRetryAttempts { get; set; } = 3;
+        public int RetryIntervalMinutes { get; set; } = 5;
     }
 }
