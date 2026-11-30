@@ -25,7 +25,7 @@ steps:
   inputs:
     command: test
     projects: '**/*Tests/*.csproj'
-    arguments: '--configuration $(buildConfiguration) --filter "Category!=Live" --collect:"XPlat Code Coverage" --settings WASalesTax.Tests/coverlet.runsettings --results-directory $(Build.ArtifactStagingDirectory)/TestResults'
+    arguments: '--configuration $(buildConfiguration) --filter "Category!=Live" --collect:"XPlat Code Coverage" --settings WASalesTax.Tests/coverlet.runsettings'
 
 - task: DotNetCoreCLI@2
   displayName: 'Run live state API tests'
