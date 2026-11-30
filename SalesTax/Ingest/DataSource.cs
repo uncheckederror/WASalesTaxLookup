@@ -526,8 +526,10 @@ namespace SalesTax.Ingest
                         {
                             continue;
                         }
-                        throw new InvalidDataException(
-                            $"Conflicting location codes for ZIP {zip.Zip}: {existingLocationCode} and {zip.LocationCode}");
+                        // Short-ZIP data can contain multiple jurisdiction codes for one ZIP.
+                        // DOR's 5-digit ZIP compatibility lookup deterministically expects
+                        // the lowest location code when multiple codes are present.
+                        zipMappings[zip.Zip] = Math.Min(existingLocationCode, zip.LocationCode);
                     }
                     else
                     {

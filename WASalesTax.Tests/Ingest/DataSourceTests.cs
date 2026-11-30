@@ -358,14 +358,15 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
-        public async Task TryIngestShortZipCodesAsync_ConflictingLocationCodesRejectsArchive()
+        public async Task TryIngestShortZipCodesAsync_ConflictingLocationCodesUsesLowestCode()
         {
             var csvContent = "98101,foo,bar,50\n98101,baz,qux,51\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("conflicting-zips.csv", csvContent));
 
             var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip");
 
-            Assert.Empty(result);
+            Assert.True(result.TryGetValue(new ShortZip("98101", 50), out _));
+            Assert.False(result.TryGetValue(new ShortZip("98101", 51), out _));
         }
 
         [Fact]
