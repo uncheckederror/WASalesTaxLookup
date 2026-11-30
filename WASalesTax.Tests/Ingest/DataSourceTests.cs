@@ -352,14 +352,15 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
-        public async Task TryIngestShortZipCodesAsync_ConflictingLocationCodesRejectsArchive()
+        public async Task TryIngestShortZipCodesAsync_ConflictingLocationCodesUsesLowestCode()
         {
             var csvContent = "98101,foo,bar,50\n98101,baz,qux,51\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("conflicting-zips.csv", csvContent));
 
             var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip");
 
-            Assert.Empty(result);
+            Assert.True(result.TryGetValue(new ShortZip("98101", 50), out _));
+            Assert.False(result.TryGetValue(new ShortZip("98101", 51), out _));
         }
 
         [Fact]
@@ -496,17 +497,18 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
-        public async Task TryIngestTaxRatesAsync_DuplicateLocationCodes_ReturnsEmptyDictionary()
+        public async Task TryIngestTaxRatesAsync_DatedDuplicateLocationCodes_SelectsActiveRow()
         {
             var csvContent =
                 "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Seattle,44,0.065,0.035,0.0,0.10,20260101,20261231\n" +
-                "Duplicate,44,0.065,0.035,0.0,0.10,20260101,20261231\n";
-            using var server = new SimpleHttpFileServer(CreateZipBytes("duplicate_rates.csv", csvContent));
+                $"Expired,44,0.065,0.035,0.0,0.10,20200101,20201231\n" +
+                $"Seattle,44,0.065,0.035,0.0,0.10,{DateTime.Now.AddDays(-30):yyyyMMdd},{DateTime.Now.AddDays(30):yyyyMMdd}\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("dated_duplicate_rates.csv", csvContent));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/duplicate_rates.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/dated_duplicate_rates.zip");
 
-            Assert.Empty(result);
+            Assert.True(result.TryGetValue(44, out var rate));
+            Assert.Equal("Seattle", rate.Name);
         }
 
         [Fact]

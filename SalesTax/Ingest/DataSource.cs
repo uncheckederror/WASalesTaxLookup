@@ -413,7 +413,8 @@ namespace SalesTax.Ingest
                     return true;
                 }).ToArray();
 
-                var locationCodes = new HashSet<int>();
+                var now = DateTime.Now.Date;
+                var activeRatesByCode = new Dictionary<int, List<TaxRate>>();
                 foreach (var kv in parsedRates)
                 {
                     if (string.IsNullOrWhiteSpace(kv.rate.Name) ||
@@ -426,11 +427,29 @@ namespace SalesTax.Ingest
                     {
                         throw new InvalidDataException("Tax rate row contains a blank or invalid required value.");
                     }
-                    if (!locationCodes.Add(kv.rate.LocationCode))
+                    if (!activeRatesByCode.TryGetValue(kv.rate.LocationCode, out var rows))
                     {
-                        throw new InvalidDataException($"Duplicate tax location code: {kv.rate.LocationCode}");
+                        rows = [];
+                        activeRatesByCode[kv.rate.LocationCode] = rows;
                     }
-                    rates[kv.key] = kv.rate;
+                    rows.Add(kv.rate);
+                }
+
+                foreach (var (locationCode, rows) in activeRatesByCode)
+                {
+                    var activeRows = rows
+                        .Where(row => row.IsEffectiveAt(now))
+                        .ToArray();
+
+                    if (activeRows.Length == 1)
+                    {
+                        rates[locationCode] = activeRows[0];
+                    }
+                    else if (activeRows.Length > 1)
+                    {
+                        throw new InvalidDataException(
+                            $"Multiple active tax-rate rows for location code {locationCode}.");
+                    }
                 }
             }
             catch (Exception ex)
@@ -492,7 +511,6 @@ namespace SalesTax.Ingest
                     return true;
                 })];
 
-                var normalizedZips = new List<ShortZip>();
                 var zipMappings = new Dictionary<string, int>();
                 foreach (var zip in zips)
                 {
@@ -504,17 +522,16 @@ namespace SalesTax.Ingest
                     }
                     if (zipMappings.TryGetValue(zip.Zip, out var existingLocationCode))
                     {
-                        if (existingLocationCode == zip.LocationCode)
-                        {
-                            continue;
-                        }
-                        throw new InvalidDataException(
-                            $"Conflicting location codes for ZIP {zip.Zip}: {existingLocationCode} and {zip.LocationCode}");
+                        zipMappings[zip.Zip] = Math.Min(existingLocationCode, zip.LocationCode);
                     }
-                    zipMappings.Add(zip.Zip, zip.LocationCode);
-                    normalizedZips.Add(zip);
+                    else
+                    {
+                        zipMappings.Add(zip.Zip, zip.LocationCode);
+                    }
                 }
-                zips = normalizedZips;
+                zips = zipMappings
+                    .Select(mapping => new ShortZip(mapping.Key, mapping.Value))
+                    .ToList();
             }
             catch (Exception ex)
             {
