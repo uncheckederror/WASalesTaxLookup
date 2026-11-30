@@ -1,6 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Frozen;
+using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -105,6 +108,49 @@ public class StartupRouteTests
 
         Assert.Equal("http://0.0.0.0:5000", StartupDefaults.ResolveFallbackUrl(empty));
         Assert.Null(StartupDefaults.ResolveFallbackUrl(configured));
+    }
+
+    [Fact]
+    public void StartupDefaults_PreservesAspNetCoreUrlsOverride()
+    {
+        var configured = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["ASPNETCORE_URLS"] = "http://127.0.0.1:8081"
+            })
+            .Build();
+
+        Assert.Null(StartupDefaults.ResolveFallbackUrl(configured));
+    }
+
+    [Fact]
+    public void StartupDefaults_RecognizesAddressInUseException()
+    {
+        var exception = new SocketException((int)SocketError.AddressAlreadyInUse);
+
+        Assert.True(StartupDefaults.IsAddressInUse(exception));
+        Assert.False(StartupDefaults.IsAddressInUse(new InvalidOperationException("Different failure")));
+    }
+
+    [Fact]
+    public void SalesTaxService_UsesLoopbackUrlAndRepositoryDllPath()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            var unitPath = Path.Combine(directory.FullName, "salestax.service");
+            if (File.Exists(unitPath))
+            {
+                var unit = File.ReadAllText(unitPath);
+                Assert.Contains("WorkingDirectory=/var/www/SalesTax", unit);
+                Assert.Contains("ExecStart=/usr/bin/dotnet /var/www/SalesTax/SalesTax.dll", unit);
+                Assert.Contains("ASPNETCORE_URLS=http://127.0.0.1:5000", unit);
+                return;
+            }
+            directory = directory.Parent;
+        }
+
+        Assert.Fail("salestax.service not found from test base directory.");
     }
 
     [Fact]

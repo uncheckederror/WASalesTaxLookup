@@ -359,6 +359,12 @@ try
 }
 catch (Exception ex)
 {
+    if (StartupDefaults.IsAddressInUse(ex))
+    {
+        Log.Fatal("The application host could not bind the configured HTTP port because it is already in use.");
+        Log.Fatal(ex.ToString());
+        throw;
+    }
     Log.Fatal("The application host stopped with an exception.");
     Log.Fatal(ex.ToString());
     throw;
@@ -374,6 +380,25 @@ public static class StartupDefaults
         return string.IsNullOrWhiteSpace(configuredUrl)
             ? "http://0.0.0.0:5000"
             : null;
+    }
+
+    public static bool IsAddressInUse(Exception exception)
+    {
+        if (exception is Microsoft.AspNetCore.Connections.AddressInUseException)
+        {
+            return true;
+        }
+        if (exception is System.Net.Sockets.SocketException socketException)
+        {
+            return socketException.SocketErrorCode == System.Net.Sockets.SocketError.AddressAlreadyInUse;
+        }
+        if (exception.InnerException is not null)
+        {
+            return IsAddressInUse(exception.InnerException);
+        }
+        return exception.Message.Contains(
+            "address already in use",
+            StringComparison.OrdinalIgnoreCase);
     }
 }
 
