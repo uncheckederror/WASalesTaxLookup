@@ -122,11 +122,6 @@ builder.Services.AddOpenApi(options =>
 builder.Services.AddHttpContextAccessor();
 
 // Cache the OpenAPI document per https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-9.0&tabs=visual-studio
-builder.Services.AddOutputCache(options =>
-{
-    options.AddBasePolicy(policy => policy.Cache().Expire(TimeSpan.FromMinutes(10)));
-});
-
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -135,9 +130,7 @@ app.UseStatusCodePages();
 // https://github.com/andrewlock/NetEscapades.AspNetCore.SecurityHeaders
 app.UseSecurityHeaders();
 
-app.UseOutputCache();
-
-app.MapOpenApi().CacheOutput();
+app.MapOpenApi();
 app.UseHttpsRedirection();
 app.MapScalarApiReference(options =>
 {
@@ -217,7 +210,6 @@ app.MapGet("/GetTaxRate",
         var snapshot = SnapshotStore.Current;
         return await Endpoints.GISLookupAsync(snapshot.TaxRates, AppSettings, addr, city, zip);
     })
-    .CacheOutput()
     .WithName("GetTaxRate")
     .WithTags("Tax Rate Lookup")
     .WithSummary("Find a sales tax rate for a Washington State address")
@@ -264,7 +256,6 @@ if (typedConfig.EnableLegacy)
             var snapshot = SnapshotStore.Current;
             await Endpoints.LegacyLookupAsync(context, snapshot.TaxRates, snapshot.ZipCodes, snapshot.AddressRanges, output, addr, city, zip);
         })
-    .CacheOutput()
     .WithName("LegacyAddressRates")
     .WithTags("Legacy")
     .WithSummary("Find a sales tax rate using the Washington State DOR API format")
@@ -312,7 +303,6 @@ app.MapGet("/AddressRates",
         var snapshot = SnapshotStore.Current;
         return await Endpoints.GISLookupAsync(snapshot.TaxRates, AppSettings, addr, city, zip);
     })
-    .CacheOutput()
     .WithName("LegacyAddressRates2")
     .WithTags("Legacy")
     .ExcludeFromDescription();
@@ -340,14 +330,12 @@ app.MapGet("/PreciseRate",
         var snapshot = SnapshotStore.Current;
         return await Endpoints.GISLookupAsync(snapshot.TaxRates, AppSettings, $"{houseNumber} {streetName}", string.Empty, shortZipCode);
     })
-    .CacheOutput()
     .WithName("LegacyPreciseRate")
     .WithTags("Legacy")
     .ExcludeFromDescription();
 
 // This sets the root of the app to the interactive docs, suppressed from the docs as it's purely for convenience.
 app.MapGet("/", () => TypedResults.LocalRedirect("/scalar/v1"))
-    .CacheOutput()
     .WithName("ApiDocumentation")
     .WithTags("Documentation")
     .ExcludeFromDescription()

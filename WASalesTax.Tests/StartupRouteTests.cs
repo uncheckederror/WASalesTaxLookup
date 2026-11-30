@@ -143,6 +143,41 @@ public class StartupRouteTests
         Assert.Same(active, store.Current);
     }
 
+    [Fact]
+    public async Task SnapshotReload_LegacyLookupDoesNotReuseStaleCachedResult()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<SalesTax.Models.TaxDataSnapshotStore>();
+
+        var path = "/AddressRates.aspx?output=text&addr=123%20Main&city=&zip=98501";
+        var first = await client.GetAsync(path);
+        var firstBody = await first.Content.ReadAsStringAsync();
+
+        var updatedRate = new SalesTax.Models.TaxRate(
+            "Test",
+            42,
+            0.065,
+            0.034,
+            0,
+            0.099,
+            System.DateTime.Now.AddDays(-1),
+            new System.DateTime(2100, 12, 31));
+        var updated = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate> { { 42, updatedRate } }.ToFrozenDictionary(),
+            new[] { new SalesTax.Models.ShortZip("98501", 42) }.ToFrozenSet(),
+            new[] { new SalesTax.Models.AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "") }.ToFrozenSet(),
+            true);
+
+        Assert.True(store.TryActivate(updated));
+        var second = await client.GetAsync(path);
+        var secondBody = await second.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.NotEqual(firstBody, secondBody);
+        Assert.Contains(".099", secondBody);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(bool enableLegacy)
     {
         return new WebApplicationFactory<Program>()

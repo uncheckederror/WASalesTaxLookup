@@ -118,11 +118,25 @@ namespace WASalesTax.Tests.Ingest
         {
             private readonly HttpListener _listener;
             private readonly byte[] _payload;
+            private readonly Func<string, byte[]>? _payloadFactory;
             public string BaseUrl { get; }
 
             public SimpleHttpFileServer(byte[] payload)
             {
                 _payload = payload;
+                _payloadFactory = null;
+                _listener = new HttpListener();
+                var port = GetRandomUnusedPort();
+                BaseUrl = $"http://localhost:{port}";
+                _listener.Prefixes.Add(BaseUrl + "/");
+                _listener.Start();
+                _listener.BeginGetContext(HandleRequest, null);
+            }
+
+            public SimpleHttpFileServer(Func<string, byte[]> payloadFactory)
+            {
+                _payload = Array.Empty<byte>();
+                _payloadFactory = payloadFactory;
                 _listener = new HttpListener();
                 var port = GetRandomUnusedPort();
                 BaseUrl = $"http://localhost:{port}";
@@ -136,11 +150,11 @@ namespace WASalesTax.Tests.Ingest
                 try
                 {
                     var ctx = _listener.EndGetContext(ar);
-                    // Always respond with the zip payload for any path
+                    var payload = _payloadFactory?.Invoke(ctx.Request.RawUrl) ?? _payload;
                     ctx.Response.StatusCode = 200;
                     ctx.Response.ContentType = "application/zip";
-                    ctx.Response.ContentLength64 = _payload.Length;
-                    ctx.Response.OutputStream.Write(_payload, 0, _payload.Length);
+                    ctx.Response.ContentLength64 = payload.Length;
+                    ctx.Response.OutputStream.Write(payload, 0, payload.Length);
                     ctx.Response.OutputStream.Close();
                     _listener.BeginGetContext(HandleRequest, null);
                 }
@@ -338,6 +352,28 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public async Task TryIngestShortZipCodesAsync_MultipleLocationCodesAllowed()
+        {
+            var csvContent = "98101,foo,bar,50\n98101,baz,qux,51\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("conflicting-zips.csv", csvContent));
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip");
+
+            Assert.Equal(1, result.Count);
+        }
+
+        [Fact]
+        public async Task TryIngestShortZipCodesAsync_DuplicateExactMappingIsDeduplicated()
+        {
+            var csvContent = "98101,foo,bar,50\n98101,baz,qux,50\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("duplicate-mapping-zips.csv", csvContent));
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/duplicate-mapping-zips.zip");
+
+            Assert.Equal(1, result.Count);
+        }
+
+        [Fact]
         public async Task TryIngestShortZipCodesAsync_MalformedLocationCode_ReturnsEmptySet()
         {
             var csvContent = "98101,foo,bar,0\n";
@@ -515,15 +551,26 @@ namespace WASalesTax.Tests.Ingest
         [Fact]
         public async Task TaxDataSnapshotIngestor_PartialLegacyFailure_ReturnsNull()
         {
-            using var ms = new MemoryStream();
-            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            var period = new Period(DateTime.Now);
+            var taxCsv =
+                "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                "Seattle,52,0.065,0.035,0.0,0.10,20260101,20261231\n";
+            using var server = new SimpleHttpFileServer(rawUrl =>
             {
-                var entry = archive.CreateEntry("zips.csv");
-                using var stream = entry.Open();
-                stream.Write(Encoding.UTF8.GetBytes("98101,foo\n"));
-            }
-            ms.Position = 0;
-            using var server = new SimpleHttpFileServer(ms.ToArray());
+                if (rawUrl.Contains("Rates_", StringComparison.OrdinalIgnoreCase))
+                {
+                    return CreateZipBytes(
+                        $"Rates_{period.Year.ToString()[2..]}Q{period.PeriodNumber}.csv",
+                        taxCsv);
+                }
+                if (rawUrl.Contains("Zip4", StringComparison.OrdinalIgnoreCase))
+                {
+                    return CreateZipBytes(
+                        $"Zip4Q{period.PeriodNumber}{period.Year.ToString()[2..]}C.csv",
+                        "98101,foo,bar,0\n");
+                }
+                return CreateZipBytes("unused.txt", "unused");
+            });
             var ingestor = new TaxDataSnapshotIngestor();
 
             var snapshot = await ingestor.LoadAsync(new AppSettings

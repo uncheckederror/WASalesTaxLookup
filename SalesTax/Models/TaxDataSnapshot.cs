@@ -71,7 +71,6 @@ public sealed class TaxDataSnapshotStore
             {
                 return false;
             }
-            var now = DateTime.Now;
             var hasActiveRate = false;
             foreach (var rate in candidate.TaxRates.Values)
             {
@@ -79,7 +78,7 @@ public sealed class TaxDataSnapshotStore
                 {
                     return false;
                 }
-                if (rate.EffectiveDate <= now && now <= rate.ExpirationDate)
+                if (rate.IsEffectiveAt(DateTime.Now))
                 {
                     hasActiveRate = true;
                 }

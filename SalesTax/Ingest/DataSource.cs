@@ -492,15 +492,28 @@ namespace SalesTax.Ingest
                     return true;
                 })];
 
+                var normalizedZips = new List<ShortZip>();
+                var zipMappings = new Dictionary<string, int>();
                 foreach (var zip in zips)
                 {
                     if (zip.Zip.Length != 5 ||
                         !zip.Zip.All(char.IsDigit) ||
                         zip.LocationCode <= 0)
                     {
-                        throw new InvalidDataException($"Blank, malformed, or duplicate short ZIP: {zip.Zip}");
+                        throw new InvalidDataException($"Blank or malformed short ZIP: {zip.Zip}");
                     }
+                    if (zipMappings.TryGetValue(zip.Zip, out var existingLocationCode))
+                    {
+                        if (existingLocationCode == zip.LocationCode)
+                        {
+                            continue;
+                        }
+                        continue;
+                    }
+                    zipMappings.Add(zip.Zip, zip.LocationCode);
+                    normalizedZips.Add(zip);
                 }
+                zips = normalizedZips;
             }
             catch (Exception ex)
             {
