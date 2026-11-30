@@ -148,6 +148,9 @@ namespace SalesTax.Parsing
             NormalizeDirectional();
             atok.NormalizeDirectional();
             Lexum += atok.Lexum;
+            LexToken = Lexum.Length == 2
+                ? LexTokenType.ADDRLEX_TWOCHAR
+                : LexTokenType.ADDRLEX_ALPHANUM;
         }
 
         public void Append(AddressToken atok)
@@ -172,7 +175,9 @@ namespace SalesTax.Parsing
 
         public void ToOrdinal()
         {
-            Lexum += Lexum[^1] switch
+            Lexum += Lexum.EndsWith("11") || Lexum.EndsWith("12") || Lexum.EndsWith("13")
+                ? "TH"
+                : Lexum[^1] switch
             {
                 '1' => "ST",
                 '2' => "ND",

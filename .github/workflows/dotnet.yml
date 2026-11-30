@@ -16,10 +16,27 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v1
       with:
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
     - name: Restore dependencies
       run: dotnet restore
     - name: Build
       run: dotnet build --no-restore
-    - name: Test
-      run: dotnet test --no-build --verbosity normal
+    - name: Deterministic tests
+      run: dotnet test --no-build --filter "Category!=Live" --collect:"XPlat Code Coverage" --settings WASalesTax.Tests/coverlet.runsettings --results-directory TestResults --verbosity normal
+    - name: Live state API tests
+      shell: bash
+      run: |
+        for attempt in 1 2; do
+          dotnet test --no-build --filter "Category=Live" --verbosity normal && exit 0
+          if [ "$attempt" -eq 1 ]; then
+            echo "Live state API tests failed; retrying once."
+            sleep 15
+          fi
+        done
+        exit 1
+    - name: Upload coverage
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: coverage
+        path: TestResults/**/coverage.cobertura.xml

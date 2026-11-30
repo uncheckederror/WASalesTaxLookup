@@ -71,9 +71,25 @@ namespace SalesTax.Parsing
             startRevInt -= year * 10000;
             int mo = startRevInt / 100;
             startRevInt -= mo * 100;
-            int day = startRevInt / 100;
-            Debug.Assert(day == 1);
-            var dtm = new DateTime(year, mo, 1);
+            int day = startRevInt;
+            if (year < 1900)
+            {
+                throw new FormatException("Please use a four digit year");
+            }
+            if (mo < 1 || mo > 12)
+            {
+                throw new FormatException("Month must be in the range [1,12]");
+            }
+            if (day != 1)
+            {
+                throw new FormatException("Period start date must be the first day of a month");
+            }
+            if (mo != 1 && mo != 4 && mo != 7 && mo != 10)
+            {
+                throw new FormatException("Period start month must be January, April, July, or October");
+            }
+
+            var dtm = new DateTime(year, mo, day);
             Year = dtm.Year;
             switch (dtm.Month)
             {

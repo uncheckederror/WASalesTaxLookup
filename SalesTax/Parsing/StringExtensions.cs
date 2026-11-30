@@ -24,6 +24,7 @@ namespace SalesTax.Parsing
                 return false;
             }
             int dotcount = 0;
+            bool hasDigit = false;
             for (int x = 0; x < str.Length; x++)
             {
                 char ch = str[x];
@@ -36,8 +37,9 @@ namespace SalesTax.Parsing
                 {
                     return false;
                 }
+                hasDigit = true;
             }
-            return true;
+            return hasDigit;
         }
 
         public static bool IsInt(this string str)
