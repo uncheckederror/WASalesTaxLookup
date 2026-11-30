@@ -17,6 +17,18 @@ using System.ComponentModel;
 using System.Text.RegularExpressions;
 var builder = WebApplication.CreateBuilder(args);
 
+var fallbackUrl = StartupDefaults.ResolveFallbackUrl(builder.Configuration);
+if (fallbackUrl is not null)
+{
+    builder.WebHost.UseUrls(fallbackUrl);
+}
+
+AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+{
+    Log.Fatal("Unhandled process exception.");
+    Log.Fatal(eventArgs.ExceptionObject?.ToString() ?? "No exception details.");
+};
+
 // Setup logging.
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Debug()
@@ -131,7 +143,6 @@ app.UseStatusCodePages();
 app.UseSecurityHeaders();
 
 app.MapOpenApi();
-app.UseHttpsRedirection();
 app.MapScalarApiReference(options =>
 {
     options.WithTitle("WA Sales Tax Rate Lookup API");
@@ -342,7 +353,29 @@ app.MapGet("/", () => TypedResults.LocalRedirect("/scalar/v1"))
     .WithSummary("API Documentation")
     .WithDescription("Redirects to the interactive Scalar API documentation at /scalar/v1 for convenient browsing from the root path.");
 
-app.Run();
+try
+{
+    app.Run();
+}
+catch (Exception ex)
+{
+    Log.Fatal("The application host stopped with an exception.");
+    Log.Fatal(ex.ToString());
+    throw;
+}
+
+public static class StartupDefaults
+{
+    public static string? ResolveFallbackUrl(Microsoft.Extensions.Configuration.IConfiguration configuration)
+    {
+        var configuredUrl =
+            configuration["urls"] ??
+            configuration["ASPNETCORE_URLS"];
+        return string.IsNullOrWhiteSpace(configuredUrl)
+            ? "http://0.0.0.0:5000"
+            : null;
+    }
+}
 
 // Required to support the integration tests in the test project.
 public partial class Program { }

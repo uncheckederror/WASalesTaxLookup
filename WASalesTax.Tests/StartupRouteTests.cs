@@ -93,6 +93,21 @@ public class StartupRouteTests
     }
 
     [Fact]
+    public void StartupDefaults_UsesHttpFallbackWhenNoBindingConfigured()
+    {
+        var empty = new ConfigurationBuilder().Build();
+        var configured = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string>
+            {
+                ["urls"] = "http://127.0.0.1:8080"
+            })
+            .Build();
+
+        Assert.Equal("http://0.0.0.0:5000", StartupDefaults.ResolveFallbackUrl(empty));
+        Assert.Null(StartupDefaults.ResolveFallbackUrl(configured));
+    }
+
+    [Fact]
     public async Task SnapshotStore_PreservesLastValidSnapshotWhenReloadIsEmpty()
     {
         var store = new SalesTax.Models.TaxDataSnapshotStore();
