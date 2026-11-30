@@ -9,99 +9,147 @@ namespace SalesTax.Parsing
     {
         public string m_rawStreet { get; set; }
 
-        public static StringTable StringTable { get; set; }
+        public static StringTable StringTable { get; set; } = new();
 
         /// <summary>
         /// m_predir ==> A directional modifier that precedes the street name. Example, 
         /// the WEST in WEST 3715 10TH AVE
         /// </summary>
-        public AddressToken m_predir { get; set; }
+        public AddressToken? m_predir { get; set; }
 
         /// <summary>
         /// m_house ==> This is the civic address number. Example, the 3715 in 3715 10TH AVE 
         /// W. In reference records it is associated with the blockface address ranges.
         /// </summary>
-        public AddressToken m_house { get; set; }
+        public AddressToken? m_house { get; set; }
 
         /// <summary>
         /// m_streetQualif ==> Example, the OLD in 3715 OLD HIGHWAY 99.
         /// </summary>
-        public AddressToken m_streetQualif { get; set; }
+        public AddressToken? m_streetQualif { get; set; }
 
         /// <summary>
         /// m_streetPrefix ==> A street type preceding the root street name. Example, the HIGHWAY 
         /// in 3715 HIGHWAY 99.
         /// </summary>
-        public AddressToken m_streetPrefix { get; set; }
+        public AddressToken? m_streetPrefix { get; set; }
 
         /// <summary>
         /// m_street ==> This is the root street name, stripped of directional or type modifiers. 
         /// Example, the 10TH in 3715 W 10TH AVE.
         /// </summary>
-        public AddressToken m_street { get; set; }
+        public AddressToken? m_street { get; set; }
 
         /// <summary>
         /// m_streetType ==> A street type following the root street name. Example, the AVE 
         /// in 3715 WEST 10TH AVE.
         /// </summary>
-        public AddressToken m_streetType { get; set; }
+        public AddressToken? m_streetType { get; set; }
 
         /// <summary>
         /// m_sufdir ==> A directional modifier that follows the street name. Example, the W in
         /// 3715 10TH AVE W
         /// </summary>
-        public AddressToken m_sufdir { get; set; }
+        public AddressToken? m_sufdir { get; set; }
 
         public string RawStreet { get; set; }
 
-        public AddressToken PrefixDir
+        public AddressToken? PrefixDir
         {
             get { return m_predir; }
-            set { m_predir = value; m_predir.NormalizeDirectional(); m_predir.ResultToken = StreetToken.PREDIR; }
+            set
+            {
+                m_predir = value;
+                if (m_predir is not null)
+                {
+                    m_predir.NormalizeDirectional();
+                    m_predir.ResultToken = StreetToken.PREDIR;
+                }
+            }
         }
 
-        public AddressToken House
+        public AddressToken? House
         {
             get { return m_house; }
-            set { m_house = value; m_house.ResultToken = StreetToken.HOUSE; }
+            set
+            {
+                m_house = value;
+                if (m_house is not null)
+                {
+                    m_house.ResultToken = StreetToken.HOUSE;
+                }
+            }
         }
 
-        public AddressToken StreetQualifier
+        public AddressToken? StreetQualifier
         {
             get { return m_streetQualif; }
-            set { m_streetQualif = value; m_streetQualif.ResultToken = StreetToken.STREETQUALIF; }
+            set
+            {
+                m_streetQualif = value;
+                if (m_streetQualif is not null)
+                {
+                    m_streetQualif.ResultToken = StreetToken.STREETQUALIF;
+                }
+            }
         }
 
-        public AddressToken StreetPrefix
+        public AddressToken? StreetPrefix
         {
             get { return m_streetPrefix; }
-            set { m_streetPrefix = value; m_streetPrefix.ResultToken = StreetToken.STREETPRE; }
+            set
+            {
+                m_streetPrefix = value;
+                if (m_streetPrefix is not null)
+                {
+                    m_streetPrefix.ResultToken = StreetToken.STREETPRE;
+                }
+            }
         }
 
-        public AddressToken Street
+        public AddressToken? Street
         {
             get { return m_street; }
             set
             {
                 m_street = value;
-                if (m_street.IsOrdinalWord())
+                if (m_street is not null && m_street.IsOrdinalWord())
                 {
                     m_street.NormalizeOrdinalWord();
                 }
-                m_street.ResultToken = StreetToken.STREET;
+                if (m_street is not null)
+                {
+                    m_street.ResultToken = StreetToken.STREET;
+                }
             }
         }
 
-        public AddressToken StreetType
+        public AddressToken? StreetType
         {
             get { return m_streetType; }
-            set { m_streetType = value; m_streetType.NormalizeRoadType(); m_streetType.ResultToken = StreetToken.STREETTYPE; }
+            set
+            {
+                m_streetType = value;
+                if (m_streetType is not null)
+                {
+                    m_streetType.NormalizeRoadType();
+                    m_streetType.ResultToken = StreetToken.STREETTYPE;
+                }
+            }
         }
 
-        public AddressToken SuffixDir
+        public AddressToken? SuffixDir
         {
             get { return m_sufdir; }
-            set { m_sufdir = value; m_sufdir.NormalizeDirectional(); m_sufdir.ResultToken = StreetToken.SUFDIR; }
+            set
+            {
+                m_sufdir = value;
+                if (m_sufdir is not null)
+                {
+                    m_sufdir.NormalizeDirectional();
+                    m_sufdir.ResultToken = StreetToken.SUFDIR;
+                }
+            }
         }
 
         public AddressLineTokenizer(string street)
@@ -114,6 +162,7 @@ namespace SalesTax.Parsing
             m_streetType = null;
             m_sufdir = null;
             m_rawStreet = street;
+            RawStreet = street;
 
             Lex lexer = new(street);
 
@@ -314,6 +363,11 @@ namespace SalesTax.Parsing
             var tokenizer = this;
 
             double score = 0;
+
+            if (tokenizer.Street is null || canidate.Street is null)
+            {
+                return score;
+            }
 
             if (tokenizer.Street.Lexum != canidate.Street.Lexum)
             {

@@ -7,7 +7,7 @@ namespace SalesTax.Parsing
     /// </summary>
     public class Period
     {
-        private static Period m_debugCurrentPeriod;
+        private static Period? m_debugCurrentPeriod;
 
         public int PeriodNumber { get; set; }
         public int Year { get; set; }
@@ -145,7 +145,7 @@ namespace SalesTax.Parsing
             }
         }
 
-        public override bool Equals(object obj)
+        public override bool Equals(object? obj)
         {
             if (obj is Period period)
             {
@@ -165,7 +165,7 @@ namespace SalesTax.Parsing
             return PeriodLit;
         }
 
-        public static bool operator ==(Period p1, Period p2)
+        public static bool operator ==(Period? p1, Period? p2)
         {
             if (p1 is null)
             {
@@ -174,7 +174,7 @@ namespace SalesTax.Parsing
             return p1.Equals(p2);
         }
 
-        public static bool operator !=(Period p1, Period p2)
+        public static bool operator !=(Period? p1, Period? p2)
         {
             if (p1 is null)
             {
@@ -226,7 +226,7 @@ namespace SalesTax.Parsing
             return new Period(inum, iyear);
         }
 
-        public static Period DebugCurrentPeriod
+        public static Period? DebugCurrentPeriod
         {
             get { return m_debugCurrentPeriod; }
             set { m_debugCurrentPeriod = value; }

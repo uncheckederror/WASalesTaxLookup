@@ -166,6 +166,17 @@ public class ParsingTests
         Assert.False(date.Equals("20240229"));
     }
 
+    [Fact]
+    public void Date_GetHashCode_UsesDateComponents()
+    {
+        var date = new Date(20240229);
+        var same = new Date(20240229);
+        var different = new Date(20240228);
+
+        Assert.Equal(date.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(date.GetHashCode(), different.GetHashCode());
+    }
+
     [Theory]
     [InlineData("abcabc", 'a', 2)]
     [InlineData("", 'x', 0)]
@@ -223,7 +234,7 @@ public class ParsingTests
     [InlineData("3715 W 10TH AVE", "3715", "10TH", "AVE")]
     [InlineData("3715 OLD HIGHWAY 99", "3715", "99", null)]
     [InlineData("3715 MAIN ST APT 3", "3715", "MAIN", "ST")]
-    public void AddressLineTokenizer_CommonShapes_ParseComponents(string input, string house, string street, string streetType)
+    public void AddressLineTokenizer_CommonShapes_ParseComponents(string input, string house, string street, string? streetType)
     {
         var address = new AddressLineTokenizer(input);
 
@@ -283,7 +294,7 @@ public class ParsingTests
     [Fact]
     public void Date_NullAndDifferentDate_EqualityBranches()
     {
-        Date nullDate = null;
+        Date? nullDate = null;
         var date = new Date(20240229);
 
         Assert.True(nullDate == null);
@@ -393,6 +404,7 @@ public class ParsingTests
 
         var score = address.Match(range);
 
+        Assert.False(string.IsNullOrWhiteSpace(streetType));
         Assert.True(score <= 1);
         Assert.True(double.IsFinite(score));
     }

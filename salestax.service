@@ -4,7 +4,11 @@ Description=SalesTax
 [Service]
 Type=simple
 WorkingDirectory=/var/www/SalesTax
-ExecStart=/usr/bin/dotnet /var/www/SalesTax.dll
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
+EnvironmentFile=-/etc/salestax/salestax.env
+ExecStart=/usr/bin/dotnet /var/www/SalesTax/SalesTax.dll
+Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
