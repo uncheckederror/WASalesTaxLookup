@@ -352,14 +352,14 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
-        public async Task TryIngestShortZipCodesAsync_MultipleLocationCodesAllowed()
+        public async Task TryIngestShortZipCodesAsync_ConflictingLocationCodesRejectsArchive()
         {
             var csvContent = "98101,foo,bar,50\n98101,baz,qux,51\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("conflicting-zips.csv", csvContent));
 
             var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip");
 
-            Assert.Equal(1, result.Count);
+            Assert.Empty(result);
         }
 
         [Fact]

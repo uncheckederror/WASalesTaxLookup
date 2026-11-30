@@ -508,7 +508,8 @@ namespace SalesTax.Ingest
                         {
                             continue;
                         }
-                        continue;
+                        throw new InvalidDataException(
+                            $"Conflicting location codes for ZIP {zip.Zip}: {existingLocationCode} and {zip.LocationCode}");
                     }
                     zipMappings.Add(zip.Zip, zip.LocationCode);
                     normalizedZips.Add(zip);
