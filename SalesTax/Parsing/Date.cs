@@ -136,7 +136,7 @@ namespace SalesTax.Parsing
         /// <returns></returns>
         public override int GetHashCode()
         {
-            return base.GetHashCode();
+            return HashCode.Combine(Year, Month, Day);
         }
 
         public override string ToString()

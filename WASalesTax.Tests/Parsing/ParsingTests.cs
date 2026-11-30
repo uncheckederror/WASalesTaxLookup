@@ -166,6 +166,17 @@ public class ParsingTests
         Assert.False(date.Equals("20240229"));
     }
 
+    [Fact]
+    public void Date_GetHashCode_UsesDateComponents()
+    {
+        var date = new Date(20240229);
+        var same = new Date(20240229);
+        var different = new Date(20240228);
+
+        Assert.Equal(date.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(date.GetHashCode(), different.GetHashCode());
+    }
+
     [Theory]
     [InlineData("abcabc", 'a', 2)]
     [InlineData("", 'x', 0)]
