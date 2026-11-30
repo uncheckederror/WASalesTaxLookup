@@ -154,6 +154,45 @@ namespace SalesTax.Ingest
                 }
             }
 
+        private static void ExtractArchiveSafely(string archivePath, string destinationDirectory)
+        {
+            var destinationRoot = Path.GetFullPath(destinationDirectory);
+            var destinationPrefix = destinationRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            using var archive = ZipFile.OpenRead(archivePath);
+            foreach (var entry in archive.Entries)
+            {
+                if (string.IsNullOrEmpty(entry.Name))
+                {
+                    continue;
+                }
+
+                var relativePath = entry.FullName
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .Replace('\\', Path.DirectorySeparatorChar);
+                var destinationPath = Path.GetFullPath(Path.Combine(destinationRoot, relativePath));
+                var comparison = OperatingSystem.IsWindows()
+                    ? StringComparison.OrdinalIgnoreCase
+                    : StringComparison.Ordinal;
+
+                if (!destinationPath.StartsWith(destinationPrefix, comparison))
+                {
+                    throw new InvalidDataException("Archive contains a path outside the extraction directory.");
+                }
+
+                var destinationParent = Path.GetDirectoryName(destinationPath);
+                if (!string.IsNullOrEmpty(destinationParent))
+                {
+                    Directory.CreateDirectory(destinationParent);
+                }
+
+                using var source = entry.Open();
+                using var destination = File.Create(destinationPath);
+                source.CopyTo(destination);
+            }
+        }
+
         public static async Task<string> GetTaxRatesURLAsync(string baseUrl)
         {
             // Figure out the current period and the filename for the source data from the State.
@@ -322,7 +361,7 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
                 }
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
@@ -394,7 +433,7 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
                 }
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
@@ -496,7 +535,7 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
                 }
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {

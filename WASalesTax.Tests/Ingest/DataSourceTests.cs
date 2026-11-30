@@ -239,6 +239,18 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public async Task TryIngestShortZipCodesAsync_ArchiveContainsTraversal_ReturnsEmptyFrozenSet()
+        {
+            var csvContent = "98101,foo,bar,1\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("../outside.csv", csvContent));
+            var url = server.BaseUrl + "/zips.zip";
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(url);
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
         public async Task TryIngestTaxRatesAsync_ValidZip_ReturnsParsedRate()
         {
             var csvContent =
