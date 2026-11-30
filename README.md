@@ -10,13 +10,13 @@ The state published the source code for their current API on their website:
 
 But this project was developed 14 years ago, as a Windows only app, and it contains a variety of functionality that isn't strictly necessary for the ecommerce use case. To leverage these opportunities for enhancement this project is a ground up re-implementation of the DOR's existing sales tax API. 
 
-This is a .NET 11 Web API app that exposes a REST API with friendly Scalar documentation and OpenAPI 3 support. You can reuse your existing API integrations with the state's sales tax API, by simply switching in the base URL while retaining the specific HTTP route and parameters. This is because we have directly re-implemented the state's existing API to make to make switching to this stand-alone app as low-effort as possible.
+This is a .NET 10 Web API app that exposes a REST API with friendly Scalar documentation and OpenAPI 3 support. You can reuse your existing API integrations with the state's sales tax API, by simply switching in the base URL while retaining the specific HTTP route and parameters. This is because we have directly re-implemented the state's existing API to make to make switching to this stand-alone app as low-effort as possible.
 
 Alternatively the /GetTaxRate endpoint will respond with a simplifed JSON payload containing the tax rate you need to complete your checkout process.
 
 The data required to perform the sale tax rate lookups is downloaded from the [DOR's data download page](https://dor.wa.gov/taxes-rates/sales-and-use-tax-rates/downloadable-database) when you start the application up. Every time you start the app it re-ingests all the data for the current quarter from the state, which takes a few seconds. Ideally you would redeploy the app once per quarter, on the first of the month, as that's when the new sales tax rates take effect.
 
-Because .NET 11 is multiplatform this project offers support for Windows and Linux. It may work on OS X, but this has not been tested.
+Because .NET 10 is multiplatform this project offers support for Windows and Linux. It may work on OS X, but this has not been tested.
 
 [Read more about building this project here.](https://thomasryan.dev/2025/01/wa-sales-tax-lookup-api-new-year.html)
 
@@ -27,7 +27,7 @@ Read through our [API docs](https://wataxlookup.acceleratenetworks.com/scalar/v1
 
 # How to run this locally
 * Clone this repo
-* Install the [latest version of .NET 11](https://dotnet.microsoft.com/download) on your system
+* Install the [latest version of .NET 10](https://dotnet.microsoft.com/download) on your system
 * Open a shell in your local copy of this repo
 * cd into the WASaleTax folder
 * Execute the "dotnet run" command

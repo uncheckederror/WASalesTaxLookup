@@ -4,8 +4,10 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Threading.Tasks;
+using System.Globalization;
 using Flurl.Http.Testing;
 using SalesTax.Ingest;
+using SalesTax.Models;
 using SalesTax.Parsing;
 using Xunit;
 
@@ -13,6 +15,11 @@ namespace WASalesTax.Tests.Ingest
 {
     public class DataSourceTests
     {
+        private static string DateString(DateTime date)
+        {
+            return date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        }
+
         [Fact]
         public async Task GetTaxRatesURLAsync_ServerHasFile_ReturnsInitialUrl()
         {
@@ -117,11 +124,25 @@ namespace WASalesTax.Tests.Ingest
         {
             private readonly HttpListener _listener;
             private readonly byte[] _payload;
+            private readonly Func<string, byte[]>? _payloadFactory;
             public string BaseUrl { get; }
 
             public SimpleHttpFileServer(byte[] payload)
             {
                 _payload = payload;
+                _payloadFactory = null;
+                _listener = new HttpListener();
+                var port = GetRandomUnusedPort();
+                BaseUrl = $"http://localhost:{port}";
+                _listener.Prefixes.Add(BaseUrl + "/");
+                _listener.Start();
+                _listener.BeginGetContext(HandleRequest, null);
+            }
+
+            public SimpleHttpFileServer(Func<string, byte[]> payloadFactory)
+            {
+                _payload = Array.Empty<byte>();
+                _payloadFactory = payloadFactory;
                 _listener = new HttpListener();
                 var port = GetRandomUnusedPort();
                 BaseUrl = $"http://localhost:{port}";
@@ -135,11 +156,11 @@ namespace WASalesTax.Tests.Ingest
                 try
                 {
                     var ctx = _listener.EndGetContext(ar);
-                    // Always respond with the zip payload for any path
+                    var payload = _payloadFactory?.Invoke(ctx.Request.RawUrl) ?? _payload;
                     ctx.Response.StatusCode = 200;
                     ctx.Response.ContentType = "application/zip";
-                    ctx.Response.ContentLength64 = _payload.Length;
-                    ctx.Response.OutputStream.Write(_payload, 0, _payload.Length);
+                    ctx.Response.ContentLength64 = payload.Length;
+                    ctx.Response.OutputStream.Write(payload, 0, payload.Length);
                     ctx.Response.OutputStream.Close();
                     _listener.BeginGetContext(HandleRequest, null);
                 }
@@ -218,11 +239,23 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public async Task TryIngestShortZipCodesAsync_ArchiveContainsTraversal_ReturnsEmptyFrozenSet()
+        {
+            var csvContent = "98101,foo,bar,1\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("../outside.csv", csvContent));
+            var url = server.BaseUrl + "/zips.zip";
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(url);
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
         public async Task TryIngestTaxRatesAsync_ValidZip_ReturnsParsedRate()
         {
             var csvContent =
                 "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Seattle,42,0.065,0.035,0.0,0.10,20260101,20261231\n";
+                $"Seattle,42,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
             var url = server.BaseUrl + "/rates.zip";
 
@@ -231,7 +264,7 @@ namespace WASalesTax.Tests.Ingest
             Assert.True(result.TryGetValue(42, out var rate));
             Assert.Equal("Seattle", rate.Name);
             Assert.Equal(0.10, rate.Rate);
-            Assert.Equal(new DateTime(2026, 1, 1), rate.EffectiveDate);
+            Assert.Equal(DateTime.Now.AddYears(-1).Date, rate.EffectiveDate);
         }
 
         [Fact]
@@ -293,7 +326,7 @@ namespace WASalesTax.Tests.Ingest
         {
             var csvContent =
                 "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Seattle,42,0.065,0.035,0.0,0.10,not-a-date,20261231\n";
+                $"Seattle,42,0.065,0.035,0.0,0.10,not-a-date,{DateString(DateTime.Now.AddYears(1))}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
 
             var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip");
@@ -318,6 +351,67 @@ namespace WASalesTax.Tests.Ingest
             using var server = new SimpleHttpFileServer(CreateZipBytes("malformed_zips.csv", "98101,foo\n"));
 
             var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/zips.zip");
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestTaxRatesAsync_BlankNameOrInvalidDateRange_ReturnsEmptyDictionary()
+        {
+            var csvContent =
+                "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                $",50,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n" +
+                $"Seattle,51,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(1))},{DateString(DateTime.Now.AddYears(-1))}\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
+
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip");
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestShortZipCodesAsync_ConflictingLocationCodesUsesLowestCode()
+        {
+            var csvContent = "98101,foo,bar,50\n98101,baz,qux,51\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("conflicting-zips.csv", csvContent));
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip");
+
+            Assert.True(result.TryGetValue(new ShortZip("98101", 50), out _));
+            Assert.False(result.TryGetValue(new ShortZip("98101", 51), out _));
+        }
+
+        [Fact]
+        public async Task TryIngestShortZipCodesAsync_DuplicateExactMappingIsDeduplicated()
+        {
+            var csvContent = "98101,foo,bar,50\n98101,baz,qux,50\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("duplicate-mapping-zips.csv", csvContent));
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/duplicate-mapping-zips.zip");
+
+            Assert.Equal(1, result.Count);
+        }
+
+        [Fact]
+        public async Task TryIngestShortZipCodesAsync_MalformedLocationCode_ReturnsEmptySet()
+        {
+            var csvContent = "98101,foo,bar,0\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("malformed-location-zips.csv", csvContent));
+
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/malformed-location-zips.zip");
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestAddressesAsync_BlankRequiredField_ReturnsEmptySet()
+        {
+            var csvContent =
+                "ADDR_LOW,ADDR_HIGH,ODD_EVEN,STREET,ZIP,PLUS4,PERIOD,CODE,RTA,PTBA_NAME,CEZ_NAME\n" +
+                "1,100,E,,98101,,Q1,50,N,PTBA,CEZ\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("blank-addresses.txt", csvContent));
+
+            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/blank-addresses.zip");
 
             Assert.Empty(result);
         }
@@ -411,7 +505,7 @@ namespace WASalesTax.Tests.Ingest
         {
             var csvContent =
                 "\uFEFFName,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Séattle,43,0.065,0.035,0.0,0.10,20260101,20261231\n";
+                $"Séattle,43,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("utf8_rates.csv", csvContent));
 
             var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/utf8_rates.zip");
@@ -421,17 +515,18 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
-        public async Task TryIngestTaxRatesAsync_DuplicateLocationCodes_ReturnsEmptyDictionary()
+        public async Task TryIngestTaxRatesAsync_DatedDuplicateLocationCodes_SelectsActiveRow()
         {
             var csvContent =
                 "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Seattle,44,0.065,0.035,0.0,0.10,20260101,20261231\n" +
-                "Duplicate,44,0.065,0.035,0.0,0.10,20260101,20261231\n";
-            using var server = new SimpleHttpFileServer(CreateZipBytes("duplicate_rates.csv", csvContent));
+                $"Expired,44,0.065,0.035,0.0,0.10,20200101,20201231\n" +
+                $"Seattle,44,0.065,0.035,0.0,0.10,{DateTime.Now.AddDays(-30):yyyyMMdd},{DateTime.Now.AddDays(30):yyyyMMdd}\n";
+            using var server = new SimpleHttpFileServer(CreateZipBytes("dated_duplicate_rates.csv", csvContent));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/duplicate_rates.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/dated_duplicate_rates.zip");
 
-            Assert.Empty(result);
+            Assert.True(result.TryGetValue(44, out var rate));
+            Assert.Equal("Seattle", rate.Name);
         }
 
         [Fact]
@@ -450,11 +545,69 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public async Task TaxDataSnapshotIngestor_ModernSuccess_ReturnsCompleteSnapshot()
+        {
+            var period = new Period(DateTime.Now);
+            var csvContent =
+                "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                $"Seattle,49,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
+            using var server = new SimpleHttpFileServer(
+                CreateZipBytes($"Rates_{period.Year.ToString()[2..]}Q{period.PeriodNumber}.csv", csvContent));
+            var ingestor = new TaxDataSnapshotIngestor();
+
+            var snapshot = await ingestor.LoadAsync(new AppSettings
+            {
+                EnableLegacy = false,
+                ConnectionStrings = { BaseDataUrl = server.BaseUrl }
+            });
+
+            Assert.NotNull(snapshot);
+            Assert.True(snapshot.TaxRates.TryGetValue(49, out _));
+            Assert.Empty(snapshot.ZipCodes);
+            Assert.Empty(snapshot.AddressRanges);
+            Assert.False(snapshot.EnableLegacy);
+        }
+
+        [Fact]
+        public async Task TaxDataSnapshotIngestor_PartialLegacyFailure_ReturnsNull()
+        {
+            var period = new Period(DateTime.Now);
+            var taxCsv =
+                "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                $"Seattle,52,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
+            using var server = new SimpleHttpFileServer(rawUrl =>
+            {
+                if (rawUrl.Contains("Rates_", StringComparison.OrdinalIgnoreCase))
+                {
+                    return CreateZipBytes(
+                        $"Rates_{period.Year.ToString()[2..]}Q{period.PeriodNumber}.csv",
+                        taxCsv);
+                }
+                if (rawUrl.Contains("Zip4", StringComparison.OrdinalIgnoreCase))
+                {
+                    return CreateZipBytes(
+                        $"Zip4Q{period.PeriodNumber}{period.Year.ToString()[2..]}C.csv",
+                        "98101,foo,bar,0\n");
+                }
+                return CreateZipBytes("unused.txt", "unused");
+            });
+            var ingestor = new TaxDataSnapshotIngestor();
+
+            var snapshot = await ingestor.LoadAsync(new AppSettings
+            {
+                EnableLegacy = true,
+                ConnectionStrings = { BaseDataUrl = server.BaseUrl }
+            });
+
+            Assert.Null(snapshot);
+        }
+
+        [Fact]
         public async Task TryIngestTaxRatesAsync_InterruptedReplacement_DoesNotReuseStaleCsv()
         {
             var validCsv =
                 "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Seattle,47,0.065,0.035,0.0,0.10,20260101,20261231\n";
+                $"Seattle,47,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
             using (var firstServer = new SimpleHttpFileServer(CreateZipBytes("stale_recovery_rates.csv", validCsv)))
             {
                 var first = await DataSource.TryIngestTaxRatesAsync(firstServer.BaseUrl + "/stale_recovery_rates.zip");
@@ -463,7 +616,7 @@ namespace WASalesTax.Tests.Ingest
 
             var interruptedCsv =
                 "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
-                "Interrupted,48,0.065,0.035,0.0,0.10,not-a-date,20261231\n";
+                $"Interrupted,48,0.065,0.035,0.0,0.10,not-a-date,{DateString(DateTime.Now.AddYears(1))}\n";
             using (var secondServer = new SimpleHttpFileServer(CreateZipBytes("stale_recovery_rates.csv", interruptedCsv)))
             {
                 var recovered = await DataSource.TryIngestTaxRatesAsync(secondServer.BaseUrl + "/stale_recovery_rates.zip");

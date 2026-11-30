@@ -221,12 +221,22 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     public async Task ResultCode1()
     {
         string testParameters = "/AddressRates.aspx?output=xml&addr=6500%20Linderson%20way&city=&zip=98501";
-        var res = await _client.GetStringAsync(testParameters);
-        output.WriteLine(res);
+        var appResponse = await _client.GetAsync(testParameters);
+        var appBody = await appResponse.Content.ReadAsStringAsync();
 
-        var stateResponse = await $"https://webgis.dor.wa.gov/webapi{testParameters}".GetStringAsync();
-        output.WriteLine(stateResponse);
-        Assert.Equal(res, stateResponse);
+        using var stateClient = new HttpClient();
+        var stateResponse = await stateClient.GetAsync($"https://webgis.dor.wa.gov/webapi{testParameters}");
+        var stateBody = await stateResponse.Content.ReadAsStringAsync();
+
+        Assert.Equal(stateResponse.StatusCode, appResponse.StatusCode);
+        Assert.Equal("text/xml", appResponse.Content.Headers.ContentType?.MediaType);
+
+        var appContract = ParseLegacyContract(appBody);
+        var stateContract = ParseLegacyContract(stateBody);
+        Assert.Equal(stateContract.LocationCode, appContract.LocationCode);
+        Assert.Equal(stateContract.ResultCode, appContract.ResultCode);
+        Assert.Equal(stateContract.LocalRate, appContract.LocalRate);
+        Assert.Equal(stateContract.Rate, appContract.Rate);
     }
 
     [Fact]

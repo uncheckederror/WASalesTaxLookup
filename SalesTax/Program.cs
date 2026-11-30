@@ -42,51 +42,56 @@ builder.Services.AddSingleton(typedConfig);
 builder.Services.AddProblemDetails();
 
 List<string> urls = [];
+var snapshotStore = new TaxDataSnapshotStore();
+builder.Services.AddSingleton(snapshotStore);
+var snapshotIngestor = new TaxDataSnapshotIngestor();
+builder.Services.AddSingleton(snapshotIngestor);
+
 if (builder.Environment.IsEnvironment("Testing"))
 {
     var testRate = new TaxRate("Test", 42, 0.065, 0.019, 0, 0.084, new DateTime(2024, 1, 1), new DateTime(2100, 12, 31));
-    builder.Services.AddSingleton(new Dictionary<int, TaxRate> { { 42, testRate } }.ToFrozenDictionary());
-    builder.Services.AddSingleton(new[] { new ShortZip("98501", 42) }.ToFrozenSet());
-    builder.Services.AddSingleton(new[]
-    {
-        new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "")
-    }.ToFrozenSet());
+    var testSnapshot = new TaxDataSnapshot(
+        new Dictionary<int, TaxRate> { { 42, testRate } }.ToFrozenDictionary(),
+        new[] { new ShortZip("98501", 42) }.ToFrozenSet(),
+        new[]
+        {
+            new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "")
+        }.ToFrozenSet(),
+        typedConfig.EnableLegacy,
+        new TaxSnapshotMetadata(
+            Period.CurrentPeriod().PeriodLit,
+            Period.CurrentPeriod().PeriodLit,
+            null,
+            null,
+            null,
+            DateTimeOffset.UtcNow));
+    snapshotStore.TryActivate(testSnapshot);
+
+    builder.Services.AddSingleton(testSnapshot.TaxRates);
+    builder.Services.AddSingleton(testSnapshot.ZipCodes);
+    builder.Services.AddSingleton(testSnapshot.AddressRanges);
 }
 else
 {
-    var ingestRates = Task.Run(async () =>
+    var candidate = await snapshotIngestor.LoadAsync(typedConfig);
+    if (candidate is not null)
     {
-        string ratesUrl = await DataSource.GetTaxRatesURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
-        var rates = await DataSource.TryIngestTaxRatesAsync(ratesUrl);
-        builder.Services.AddSingleton(rates);
-        urls.Add(ratesUrl);
-    });
-
-    if (typedConfig.EnableLegacy)
-    {
-        var ingestZips = Task.Run(async () =>
-        {
-            string zipsUrl = await DataSource.GetZipsURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
-            var zips = await DataSource.TryIngestShortZipCodesAsync(zipsUrl);
-            builder.Services.AddSingleton(zips);
-        });
-
-        var ingestAddresses = Task.Run(async () =>
-        {
-            string addressUrl = await DataSource.GetAddressesURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
-            var addresses = await DataSource.TryIngestAddressesAsync(addressUrl);
-            builder.Services.AddSingleton(addresses);
-        });
-
-        await Task.WhenAll(ingestRates, ingestZips, ingestAddresses);
+        snapshotStore.TryActivate(candidate);
+        builder.Services.AddSingleton(candidate.TaxRates);
+        builder.Services.AddSingleton(candidate.ZipCodes);
+        builder.Services.AddSingleton(candidate.AddressRanges);
+        Log.Information("Ingest(s) completed.");
     }
     else
     {
-        await ingestRates;
+        Log.Fatal("Required startup datasets could not be ingested; service is not ready.");
+        builder.Services.AddSingleton(snapshotStore.Current.TaxRates);
+        builder.Services.AddSingleton(snapshotStore.Current.ZipCodes);
+        builder.Services.AddSingleton(snapshotStore.Current.AddressRanges);
     }
-}
 
-Log.Information("Ingest(s) completed.");
+    builder.Services.AddHostedService<QuarterlySnapshotReloadService>();
+}
 
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -117,11 +122,6 @@ builder.Services.AddOpenApi(options =>
 builder.Services.AddHttpContextAccessor();
 
 // Cache the OpenAPI document per https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-9.0&tabs=visual-studio
-builder.Services.AddOutputCache(options =>
-{
-    options.AddBasePolicy(policy => policy.Cache().Expire(TimeSpan.FromMinutes(10)));
-});
-
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -130,9 +130,7 @@ app.UseStatusCodePages();
 // https://github.com/andrewlock/NetEscapades.AspNetCore.SecurityHeaders
 app.UseSecurityHeaders();
 
-app.UseOutputCache();
-
-app.MapOpenApi().CacheOutput();
+app.MapOpenApi();
 app.UseHttpsRedirection();
 app.MapScalarApiReference(options =>
 {
@@ -140,8 +138,78 @@ app.MapScalarApiReference(options =>
     options.WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
 });
 
-app.MapGet("/GetTaxRate", Endpoints.GISLookupAsync)
-    .CacheOutput()
+app.MapGet("/health/live", () => Results.Ok(new { status = "live" }))
+    .WithName("Liveness")
+    .WithTags("Health")
+    .ExcludeFromDescription();
+
+app.MapGet("/health/ready", ([FromServices] TaxDataSnapshotStore SnapshotStore) =>
+{
+    return SnapshotStore.IsReady
+        ? Results.Ok(new
+        {
+            status = "ready",
+            ingestedQuarter = SnapshotStore.Current.Metadata?.IngestedQuarter,
+            effectivePeriod = SnapshotStore.Current.Metadata?.EffectivePeriod,
+            taxRatesSourceUrl = SnapshotStore.Current.Metadata?.TaxRatesSourceUrl,
+            zipCodesSourceUrl = SnapshotStore.Current.Metadata?.ZipCodesSourceUrl,
+            addressRangesSourceUrl = SnapshotStore.Current.Metadata?.AddressRangesSourceUrl,
+            lastSuccessfulIngestUtc = SnapshotStore.Current.Metadata?.LastSuccessfulIngestUtc
+        })
+        : Results.Json(new
+        {
+            status = "not_ready",
+            ingestedQuarter = (string?)null,
+            effectivePeriod = (string?)null,
+            lastSuccessfulIngestUtc = (DateTimeOffset?)null
+        }, statusCode: StatusCodes.Status503ServiceUnavailable);
+})
+    .WithName("Readiness")
+    .WithTags("Health")
+    .ExcludeFromDescription();
+
+app.MapGet("/health/status", ([FromServices] TaxDataSnapshotStore SnapshotStore) =>
+{
+    var snapshot = SnapshotStore.Current;
+    var metadata = snapshot.Metadata;
+    return Results.Ok(new
+    {
+        status = SnapshotStore.IsReady ? "ready" : "not_ready",
+        ingestedQuarter = metadata?.IngestedQuarter,
+        effectivePeriod = metadata?.EffectivePeriod,
+        taxRatesSourceUrl = metadata?.TaxRatesSourceUrl,
+        zipCodesSourceUrl = metadata?.ZipCodesSourceUrl,
+        addressRangesSourceUrl = metadata?.AddressRangesSourceUrl,
+        lastSuccessfulIngestUtc = metadata?.LastSuccessfulIngestUtc
+    });
+})
+    .WithName("Status")
+    .WithTags("Health")
+    .ExcludeFromDescription();
+
+app.MapGet("/GetTaxRate",
+    async ([FromServices] TaxDataSnapshotStore SnapshotStore,
+           [FromServices] AppSettings AppSettings,
+           string addr = "",
+           string city = "",
+           string zip = "") =>
+    {
+        if (!SnapshotStore.IsReady)
+        {
+            return Results.Json(
+                new ProblemDetails
+                {
+                    Status = 503,
+                    Title = "Service not ready",
+                    Type = "Readiness failure",
+                    Detail = "Required tax datasets have not been ingested successfully."
+                },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var snapshot = SnapshotStore.Current;
+        return await Endpoints.GISLookupAsync(snapshot.TaxRates, AppSettings, addr, city, zip);
+    })
     .WithName("GetTaxRate")
     .WithTags("Tax Rate Lookup")
     .WithSummary("Find a sales tax rate for a Washington State address")
@@ -169,8 +237,25 @@ app.MapGet("/GetTaxRate", Endpoints.GISLookupAsync)
 if (typedConfig.EnableLegacy)
 {
     // Must keep for legacy compatiblity with the State DOR's API.
-    app.MapGet("/AddressRates.aspx", Endpoints.LegacyLookupAsync)
-    .CacheOutput()
+    app.MapGet("/AddressRates.aspx",
+        async (HttpContext context,
+               [FromServices] TaxDataSnapshotStore SnapshotStore,
+               [FromServices] AppSettings AppSettings,
+               [Description("The format of the response, either \"xml\" or \"text\".")] string output = "",
+               [Description("The street address.")] string addr = "",
+               [Description("The city.")] string city = "",
+               [Description("The ZIP code.")] string zip = "") =>
+        {
+            if (!SnapshotStore.IsReady)
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                await context.Response.WriteAsync("Service not ready");
+                return;
+            }
+
+            var snapshot = SnapshotStore.Current;
+            await Endpoints.LegacyLookupAsync(context, snapshot.TaxRates, snapshot.ZipCodes, snapshot.AddressRanges, output, addr, city, zip);
+        })
     .WithName("LegacyAddressRates")
     .WithTags("Legacy")
     .WithSummary("Find a sales tax rate using the Washington State DOR API format")
@@ -195,30 +280,62 @@ if (typedConfig.EnableLegacy)
 }
 
 // Exists only to preserve compatibility, not intened for new clients.
-app.MapGet("/AddressRates", Endpoints.GISLookupAsync)
-    .CacheOutput()
+app.MapGet("/AddressRates",
+    async ([FromServices] TaxDataSnapshotStore SnapshotStore,
+           [FromServices] AppSettings AppSettings,
+           string addr = "",
+           string city = "",
+           string zip = "") =>
+    {
+        if (!SnapshotStore.IsReady)
+        {
+            return Results.Json(
+                new ProblemDetails
+                {
+                    Status = 503,
+                    Title = "Service not ready",
+                    Type = "Readiness failure",
+                    Detail = "Required tax datasets have not been ingested successfully."
+                },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var snapshot = SnapshotStore.Current;
+        return await Endpoints.GISLookupAsync(snapshot.TaxRates, AppSettings, addr, city, zip);
+    })
     .WithName("LegacyAddressRates2")
     .WithTags("Legacy")
     .ExcludeFromDescription();
 
 // Exists only to preserve compatibility, not intened for new clients.
 app.MapGet("/PreciseRate",
-    async ([FromServices] FrozenDictionary<int,
-    TaxRate> TaxRates,
-    [FromServices] AppSettings AppSettings,
+    async ([FromServices] TaxDataSnapshotStore SnapshotStore,
+           [FromServices] AppSettings AppSettings,
     int houseNumber, string streetName, string shortZipCode, string zipPlus4
     ) =>
     {
-        return await Endpoints.GISLookupAsync(TaxRates, AppSettings, $"{houseNumber} {streetName}", string.Empty, shortZipCode);
+        if (!SnapshotStore.IsReady)
+        {
+            return Results.Json(
+                new ProblemDetails
+                {
+                    Status = 503,
+                    Title = "Service not ready",
+                    Type = "Readiness failure",
+                    Detail = "Required tax datasets have not been ingested successfully."
+                },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var snapshot = SnapshotStore.Current;
+        return await Endpoints.GISLookupAsync(snapshot.TaxRates, AppSettings, $"{houseNumber} {streetName}", string.Empty, shortZipCode);
     })
-    .CacheOutput()
     .WithName("LegacyPreciseRate")
     .WithTags("Legacy")
     .ExcludeFromDescription();
 
 // This sets the root of the app to the interactive docs, suppressed from the docs as it's purely for convenience.
 app.MapGet("/", () => TypedResults.LocalRedirect("/scalar/v1"))
-    .CacheOutput()
     .WithName("ApiDocumentation")
     .WithTags("Documentation")
     .ExcludeFromDescription()
@@ -319,7 +436,8 @@ public static class Endpoints
             else if (string.IsNullOrWhiteSpace(addr) && zip.Length == 5)
             {
                 // 5 digit ZIP only, no address provided.
-                if (!TaxRates.TryGetValue(matchingZip.LocationCode, out var rate))
+                if (!TaxRates.TryGetValue(matchingZip.LocationCode, out var rate) ||
+                    !rate.IsEffectiveAt(DateTime.Now))
                 {
                     context.Response.StatusCode = 200;
                     if (useXml)
@@ -359,7 +477,8 @@ public static class Endpoints
                     {
                         var match = relatedAddressRanges.FirstOrDefault();
 
-                        if (!TaxRates.TryGetValue(match.LocationCode, out var rate))
+                        if (!TaxRates.TryGetValue(match.LocationCode, out var rate) ||
+                            !rate.IsEffectiveAt(DateTime.Now))
                         {
                             context.Response.StatusCode = 200;
                             if (useXml)
@@ -444,7 +563,8 @@ public static class Endpoints
                         else
                         {
                             // Return the tax rate for the matching address range.
-                            if (!TaxRates.TryGetValue(match.LocationCode, out var rate))
+                            if (!TaxRates.TryGetValue(match.LocationCode, out var rate) ||
+                                !rate.IsEffectiveAt(DateTime.Now))
                             {
                                 context.Response.StatusCode = 200;
                                 if (useXml)
@@ -621,7 +741,8 @@ public static class Endpoints
             return TypedResults.InternalServerError(new ProblemDetails() { Status = 500, Title = "Failed match address", Type = "Lookup failure", Detail = "Failed to find a valid LOCODE for the coordinates geocoded for the address provided. Please try another address, or reformat the current address." });
         }
 
-        bool matchRate = TaxRates.TryGetValue(LOCODE, out var taxRate);
+        bool matchRate = TaxRates.TryGetValue(LOCODE, out var taxRate) &&
+                         taxRate.IsEffectiveAt(DateTime.Now);
 
         if (!matchRate)
         {

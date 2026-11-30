@@ -1,9 +1,11 @@
 using System.Collections.Generic;
+using System.Collections.Frozen;
 using System.Net;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace WASalesTax.Tests;
@@ -12,11 +14,13 @@ public class StartupRouteTests
 {
     [Theory]
     [InlineData(true, HttpStatusCode.OK)]
-    [InlineData(false, HttpStatusCode.OK)]
+    [InlineData(false, HttpStatusCode.NotFound)]
     public async Task EnableLegacy_ConfiguresLegacyRoute(bool enableLegacy, HttpStatusCode expectedLegacyStatus)
     {
         await using var factory = CreateFactory(enableLegacy);
         using var client = factory.CreateClient();
+        var settings = factory.Services.GetRequiredService<SalesTax.Models.AppSettings>();
+        Assert.Equal(enableLegacy, settings.EnableLegacy);
 
         var legacy = await client.GetAsync("/AddressRates.aspx?output=text&addr=123%20Main&city=&zip=98501");
         var modern = await client.GetAsync("/GetTaxRate?addr=&city=&zip=");
@@ -69,12 +73,118 @@ public class StartupRouteTests
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task HealthEndpoints_ExposeLiveAndReadyStatus()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+
+        var live = await client.GetAsync("/health/live");
+        var ready = await client.GetAsync("/health/ready");
+        var status = await client.GetAsync("/health/status");
+
+        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        var statusBody = await status.Content.ReadAsStringAsync();
+        Assert.Contains("\"status\":\"ready\"", statusBody);
+        Assert.Contains("effectivePeriod", statusBody);
+        Assert.Contains("lastSuccessfulIngestUtc", statusBody);
+    }
+
+    [Fact]
+    public async Task SnapshotStore_PreservesLastValidSnapshotWhenReloadIsEmpty()
+    {
+        var store = new SalesTax.Models.TaxDataSnapshotStore();
+        Assert.False(store.IsReady);
+
+        var rate = new SalesTax.Models.TaxRate("Test", 42, 0.065, 0.019, 0, 0.084, System.DateTime.Now, new System.DateTime(2100, 12, 31));
+        var valid = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate> { { 42, rate } }.ToFrozenDictionary(),
+            new[] { new SalesTax.Models.ShortZip("98501", 42) }.ToFrozenSet(),
+            new[] { new SalesTax.Models.AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "") }.ToFrozenSet());
+
+        Assert.True(store.TryActivate(valid));
+        Assert.True(store.IsReady);
+        var active = store.Current;
+
+        var empty = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate>().ToFrozenDictionary(),
+            new SalesTax.Models.ShortZip[] { }.ToFrozenSet(),
+            new SalesTax.Models.AddressRange[] { }.ToFrozenSet());
+
+        Assert.False(store.TryActivate(empty));
+        Assert.True(store.IsReady);
+        Assert.Same(active, store.Current);
+
+        var partialLegacy = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate> { { 42, rate } }.ToFrozenDictionary(),
+            new SalesTax.Models.ShortZip[] { }.ToFrozenSet(),
+            new[] { new SalesTax.Models.AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "") }.ToFrozenSet(),
+            true);
+
+        Assert.False(store.TryActivate(partialLegacy));
+        Assert.Same(active, store.Current);
+
+        var expired = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate>
+            {
+                {
+                    43,
+                    new SalesTax.Models.TaxRate("Expired", 43, 0.065, 0.019, 0, 0.084,
+                        new System.DateTime(2020, 1, 1),
+                        new System.DateTime(2020, 12, 31))
+                }
+            }.ToFrozenDictionary(),
+            new SalesTax.Models.ShortZip[] { }.ToFrozenSet(),
+            new SalesTax.Models.AddressRange[] { }.ToFrozenSet());
+
+        Assert.False(store.TryActivate(expired));
+        Assert.Same(active, store.Current);
+    }
+
+    [Fact]
+    public async Task SnapshotReload_LegacyLookupDoesNotReuseStaleCachedResult()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<SalesTax.Models.TaxDataSnapshotStore>();
+
+        var path = "/AddressRates.aspx?output=text&addr=123%20Main&city=&zip=98501";
+        var first = await client.GetAsync(path);
+        var firstBody = await first.Content.ReadAsStringAsync();
+
+        var updatedRate = new SalesTax.Models.TaxRate(
+            "Test",
+            42,
+            0.065,
+            0.034,
+            0,
+            0.099,
+            System.DateTime.Now.AddDays(-1),
+            new System.DateTime(2100, 12, 31));
+        var updated = new SalesTax.Models.TaxDataSnapshot(
+            new Dictionary<int, SalesTax.Models.TaxRate> { { 42, updatedRate } }.ToFrozenDictionary(),
+            new[] { new SalesTax.Models.ShortZip("98501", 42) }.ToFrozenSet(),
+            new[] { new SalesTax.Models.AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "") }.ToFrozenSet(),
+            true);
+
+        Assert.True(store.TryActivate(updated));
+        var second = await client.GetAsync(path);
+        var secondBody = await second.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.NotEqual(firstBody, secondBody);
+        Assert.Contains(".099", secondBody);
+    }
+
     private static WebApplicationFactory<Program> CreateFactory(bool enableLegacy)
     {
         return new WebApplicationFactory<Program>()
             .WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Testing");
+                builder.UseSetting("EnableLegacy", enableLegacy.ToString());
                 builder.ConfigureAppConfiguration((_, config) =>
                 {
                     config.AddInMemoryCollection(new Dictionary<string, string>

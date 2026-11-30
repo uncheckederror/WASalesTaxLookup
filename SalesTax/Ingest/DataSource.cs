@@ -13,8 +13,199 @@ using System.IO.Compression;
 
 namespace SalesTax.Ingest
 {
+    public sealed class TaxDataSnapshotIngestor
+    {
+        private static string? SanitizeSourceUrl(string? sourceUrl)
+        {
+            if (string.IsNullOrWhiteSpace(sourceUrl))
+            {
+                return null;
+            }
+            if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var uri))
+            {
+                return null;
+            }
+            return uri.GetLeftPart(UriPartial.Path);
+        }
+
+        public async Task<TaxDataSnapshot?> LoadAsync(AppSettings settings)
+        {
+            try
+            {
+                var ratesUrl = await DataSource.GetTaxRatesURLAsync(settings.ConnectionStrings.BaseDataUrl);
+                var rates = await DataSource.TryIngestTaxRatesAsync(ratesUrl);
+                if (rates.Count == 0)
+                {
+                    Log.Fatal("[Ingest] Tax rates dataset is empty.");
+                    return null;
+                }
+                var period = Period.CurrentPeriod();
+                var now = DateTimeOffset.UtcNow;
+                var metadata = new TaxSnapshotMetadata(
+                    period.PeriodLit,
+                    period.PeriodLit,
+                    SanitizeSourceUrl(ratesUrl),
+                    null,
+                    null,
+                    now);
+
+                if (!settings.EnableLegacy)
+                {
+                    return new TaxDataSnapshot(
+                        rates,
+                        new ShortZip[] { }.ToFrozenSet(),
+                        new AddressRange[] { }.ToFrozenSet(),
+                        false,
+                        metadata);
+                }
+
+                var zipsUrl = await DataSource.GetZipsURLAsync(settings.ConnectionStrings.BaseDataUrl);
+                var zips = await DataSource.TryIngestShortZipCodesAsync(zipsUrl);
+                if (zips.Count == 0)
+                {
+                    Log.Fatal("[Ingest] Short ZIP dataset is empty.");
+                    return null;
+                }
+
+                var addressesUrl = await DataSource.GetAddressesURLAsync(settings.ConnectionStrings.BaseDataUrl);
+                var addresses = await DataSource.TryIngestAddressesAsync(addressesUrl);
+                if (addresses.Count == 0)
+                {
+                    Log.Fatal("[Ingest] Address range dataset is empty.");
+                    return null;
+                }
+
+                metadata = metadata with
+                {
+                    ZipCodesSourceUrl = SanitizeSourceUrl(zipsUrl),
+                    AddressRangesSourceUrl = SanitizeSourceUrl(addressesUrl),
+                    LastSuccessfulIngestUtc = DateTimeOffset.UtcNow
+                };
+
+                return new TaxDataSnapshot(rates, zips, addresses, true, metadata);
+            }
+            catch (Exception ex)
+            {
+                Log.Fatal("[Ingest] Transactional snapshot load failed.");
+                Log.Fatal(ex.Message);
+                return null;
+            }
+        }
+    }
+
+    public sealed class QuarterlySnapshotReloadService : BackgroundService
+    {
+        private static readonly TimeSpan ReloadInterval = TimeSpan.FromHours(24);
+        private readonly TaxDataSnapshotStore store;
+        private readonly AppSettings settings;
+        private readonly TaxDataSnapshotIngestor ingestor;
+
+        public QuarterlySnapshotReloadService(
+            TaxDataSnapshotStore store,
+            AppSettings settings,
+            TaxDataSnapshotIngestor ingestor)
+        {
+            this.store = store;
+            this.settings = settings;
+            this.ingestor = ingestor;
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                await Task.Delay(ReloadInterval, stoppingToken);
+                if (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var candidate = await ingestor.LoadAsync(settings);
+                if (candidate is not null)
+                {
+                    store.TryActivate(candidate);
+                    Log.Information("[Ingest] Quarterly snapshot reload completed.");
+                }
+                else
+                {
+                    Log.Warning("[Ingest] Quarterly snapshot reload failed; preserving the last valid snapshot.");
+                }
+            }
+        }
+    }
+
     public class DataSource
     {
+            private static void DeleteExistingDownload(string url)
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                {
+                    return;
+                }
+                var fileName = Path.GetFileName(uri.AbsolutePath);
+                if (string.IsNullOrWhiteSpace(fileName))
+                {
+                    return;
+                }
+                var path = Path.Combine(AppContext.BaseDirectory, fileName);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+
+        private static void ExtractArchiveSafely(string archivePath, string destinationDirectory)
+        {
+            var destinationRoot = Path.GetFullPath(destinationDirectory);
+            var destinationPrefix = destinationRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            using var archive = ZipFile.OpenRead(archivePath);
+            foreach (var entry in archive.Entries)
+            {
+                if (string.IsNullOrEmpty(entry.Name))
+                {
+                    continue;
+                }
+
+                var relativePath = entry.FullName
+                    .Replace('/', Path.DirectorySeparatorChar)
+                    .Replace('\\', Path.DirectorySeparatorChar);
+                var destinationPath = Path.GetFullPath(Path.Combine(destinationRoot, relativePath));
+                var comparison = OperatingSystem.IsWindows()
+                    ? StringComparison.OrdinalIgnoreCase
+                    : StringComparison.Ordinal;
+
+                if (!destinationPath.StartsWith(destinationPrefix, comparison))
+                {
+                    throw new InvalidDataException("Archive contains a path outside the extraction directory.");
+                }
+
+                var destinationParent = Path.GetDirectoryName(destinationPath);
+                if (!string.IsNullOrEmpty(destinationParent))
+                {
+                    Directory.CreateDirectory(destinationParent);
+                }
+
+                using var source = entry.Open();
+                using var destination = File.Create(destinationPath);
+                source.CopyTo(destination);
+            }
+        }
+
+        private static bool IsSafeArchiveEntryName(string entryName)
+        {
+            if (string.IsNullOrWhiteSpace(entryName) ||
+                entryName.Contains(':'))
+            {
+                return false;
+            }
+
+            return entryName
+                .Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+                .All(segment => !string.Equals(segment, "..", StringComparison.Ordinal));
+        }
+
         public static async Task<string> GetTaxRatesURLAsync(string baseUrl)
         {
             // Figure out the current period and the filename for the source data from the State.
@@ -34,6 +225,7 @@ namespace SalesTax.Ingest
             {
                 try
                 {
+                    DeleteExistingDownload(ratesUrl);
                     var pathtoFile = await ratesUrl.DownloadFileAsync(AppContext.BaseDirectory);
                     ratesUrlInvalid = false;
                 }
@@ -79,6 +271,7 @@ namespace SalesTax.Ingest
             {
                 try
                 {
+                    DeleteExistingDownload(zipUrl);
                     var pathtoFile = await zipUrl.DownloadFileAsync(AppContext.BaseDirectory);
                     zipUrlInvalid = false;
                 }
@@ -124,6 +317,7 @@ namespace SalesTax.Ingest
             {
                 try
                 {
+                    DeleteExistingDownload(addressUrl);
                     var pathtoFile = await addressUrl.DownloadFileAsync(AppContext.BaseDirectory);
                     addressUrlInvalid = false;
                 }
@@ -159,7 +353,12 @@ namespace SalesTax.Ingest
 
             try
             {
+                DeleteExistingDownload(url);
                 var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
+                {
+                    throw new InvalidDataException("Address archive download is missing or empty.");
+                }
                 var pathToCSV = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile).TrimEnd(['_', '0']) + ".txt");
 
                 var fileTypes = new string[] { ".txt", ".csv" };
@@ -175,7 +374,11 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
+                }
+                if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
+                {
+                    throw new InvalidDataException("Address archive is missing its required CSV/TXT file.");
                 }
 
                 using var reader = Sep.New(',').Reader(o => o with { CreateToString = SepToString.PoolPerCol() }).FromFile(pathToCSV);
@@ -188,9 +391,26 @@ namespace SalesTax.Ingest
                     return true;
                 })];
 
+                foreach (var address in addresses)
+                {
+                    if (address.AddressRangeLowerBound is null ||
+                        address.AddressRangeUpperBound is null ||
+                        address.AddressRangeLowerBound > address.AddressRangeUpperBound ||
+                        address.OddOrEven is not ('E' or 'O') ||
+                        string.IsNullOrWhiteSpace(address.Street) ||
+                        address.ZipCode.Length != 5 ||
+                        !address.ZipCode.All(char.IsDigit) ||
+                        string.IsNullOrWhiteSpace(address.Period) ||
+                        address.LocationCode <= 0)
+                    {
+                        throw new InvalidDataException("Address range row contains a blank or invalid required value.");
+                    }
+                }
+
             }
             catch (Exception ex)
             {
+                addresses = [];
                 Log.Fatal("[Ingest] Failed to load Addresses into the database.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
@@ -205,7 +425,12 @@ namespace SalesTax.Ingest
 
             try
             {
+                DeleteExistingDownload(url);
                 var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
+                {
+                    throw new InvalidDataException("Tax-rate archive download is missing or empty.");
+                }
                 var pathToCSV = Path.Combine(AppContext.BaseDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + ".csv");
 
                 var fileTypes = new string[] { ".txt", ".csv" };
@@ -221,12 +446,16 @@ namespace SalesTax.Ingest
 
                 if (!File.Exists(pathToCSV))
                 {
-                    ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
+                    ExtractArchiveSafely(pathtoFile, AppContext.BaseDirectory);
+                }
+                if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
+                {
+                    throw new InvalidDataException("Tax-rate archive is missing its required CSV file.");
                 }
 
                 using var reader = Sep.New(',').Reader(o => o with { CreateToString = SepToString.PoolPerCol() }).FromFile(pathToCSV);
 
-                rates = reader.ParallelEnumerate((SepReader.Row row, out (int key, TaxRate rate) kv) =>
+                var parsedRates = reader.ParallelEnumerate((SepReader.Row row, out (int key, TaxRate rate) kv) =>
                 {
                     var effDate = DateTime.ParseExact(row["Effective Date"].Span, "yyyyMMdd", CultureInfo.InvariantCulture);
                     var expDate = DateTime.ParseExact(row["Expiration Date"].Span, "yyyyMMdd", CultureInfo.InvariantCulture);
@@ -234,10 +463,50 @@ namespace SalesTax.Ingest
                         row["Local"].Parse<double>(), row["RTA"].Parse<double>(), row["Rate"].Parse<double>(), effDate, expDate);
                     kv = (rate.LocationCode, rate);
                     return true;
-                }).ToDictionary();
+                }).ToArray();
+
+                var now = DateTime.Now.Date;
+                var activeRatesByCode = new Dictionary<int, List<TaxRate>>();
+                foreach (var kv in parsedRates)
+                {
+                    if (string.IsNullOrWhiteSpace(kv.rate.Name) ||
+                        kv.rate.LocationCode <= 0 ||
+                        kv.rate.EffectiveDate > kv.rate.ExpirationDate ||
+                        kv.rate.State < 0 ||
+                        kv.rate.Local < 0 ||
+                        kv.rate.RTA < 0 ||
+                        kv.rate.Rate < 0)
+                    {
+                        throw new InvalidDataException("Tax rate row contains a blank or invalid required value.");
+                    }
+                    if (!activeRatesByCode.TryGetValue(kv.rate.LocationCode, out var rows))
+                    {
+                        rows = [];
+                        activeRatesByCode[kv.rate.LocationCode] = rows;
+                    }
+                    rows.Add(kv.rate);
+                }
+
+                foreach (var (locationCode, rows) in activeRatesByCode)
+                {
+                    var activeRows = rows
+                        .Where(row => row.IsEffectiveAt(now))
+                        .ToArray();
+
+                    if (activeRows.Length == 1)
+                    {
+                        rates[locationCode] = activeRows[0];
+                    }
+                    else if (activeRows.Length > 1)
+                    {
+                        throw new InvalidDataException(
+                            $"Multiple active tax-rate rows for location code {locationCode}.");
+                    }
+                }
             }
             catch (Exception ex)
             {
+                rates = [];
                 Log.Fatal("[Ingest] Failed to load Tax Rates into memory.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
@@ -253,24 +522,38 @@ namespace SalesTax.Ingest
 
             try
             {
+                DeleteExistingDownload(url);
                 var pathtoFile = await url.DownloadFileAsync(AppContext.BaseDirectory);
+                if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
+                {
+                    throw new InvalidDataException("Short-ZIP archive download is missing or empty.");
+                }
 
-                var fileName = string.Empty;
+                var pathToCSV = Path.Combine(AppContext.BaseDirectory, "short_zip_codes.csv");
+                if (File.Exists(pathToCSV))
+                {
+                    File.Delete(pathToCSV);
+                }
 
-                // https://stackoverflow.com/questions/47973286/get-the-filename-of-a-file-that-was-created-through-zipfile-extracttodirectory
-                //open archive
                 using (var archive = ZipFile.OpenRead(pathtoFile))
                 {
-                    //since there is only one entry grab the first
                     var entry = archive.Entries.FirstOrDefault();
-                    //the relative path of the entry in the zip archive
-                    fileName = entry?.FullName ?? string.Empty;
-                }
-                var pathToCSV = Path.Combine(AppContext.BaseDirectory, fileName);
+                    if (entry is null ||
+                        entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
+                        entry.Length == 0 ||
+                        !IsSafeArchiveEntryName(entry.FullName))
+                    {
+                        throw new InvalidDataException("Short-ZIP archive does not contain a usable file.");
+                    }
 
-                if (!File.Exists(pathToCSV))
+                    using var source = entry.Open();
+                    using var destination = File.Create(pathToCSV);
+                    source.CopyTo(destination);
+                }
+
+                if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
-                    ZipFile.ExtractToDirectory(pathtoFile, AppContext.BaseDirectory);
+                    throw new InvalidDataException("Short-ZIP archive is missing its required CSV file.");
                 }
 
                 using var reader = Sep.New(',').Reader(o => o with { HasHeader = false, CreateToString = SepToString.PoolPerCol() }).FromFile(pathToCSV);
@@ -280,9 +563,39 @@ namespace SalesTax.Ingest
                     local = new ShortZip(row[0].ToString(), row[3].Parse<int>());
                     return true;
                 })];
+
+                var zipMappings = new Dictionary<string, int>();
+                foreach (var zip in zips)
+                {
+                    if (zip.Zip.Length != 5 ||
+                        !zip.Zip.All(char.IsDigit) ||
+                        zip.LocationCode <= 0)
+                    {
+                        throw new InvalidDataException($"Blank or malformed short ZIP: {zip.Zip}");
+                    }
+                    if (zipMappings.TryGetValue(zip.Zip, out var existingLocationCode))
+                    {
+                        if (existingLocationCode == zip.LocationCode)
+                        {
+                            continue;
+                        }
+                        // Short-ZIP data can contain multiple jurisdiction codes for one ZIP.
+                        // DOR's 5-digit ZIP compatibility lookup deterministically expects
+                        // the lowest location code when multiple codes are present.
+                        zipMappings[zip.Zip] = Math.Min(existingLocationCode, zip.LocationCode);
+                    }
+                    else
+                    {
+                        zipMappings.Add(zip.Zip, zip.LocationCode);
+                    }
+                }
+                zips = zipMappings
+                    .Select(mapping => new ShortZip(mapping.Key, mapping.Value))
+                    .ToList();
             }
             catch (Exception ex)
             {
+                zips = [];
                 Log.Fatal("[Ingest] Failed to load Short Zip Codes into memory.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
