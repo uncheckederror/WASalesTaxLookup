@@ -522,7 +522,12 @@ namespace SalesTax.Ingest
                     }
                     if (zipMappings.TryGetValue(zip.Zip, out var existingLocationCode))
                     {
-                        zipMappings[zip.Zip] = Math.Min(existingLocationCode, zip.LocationCode);
+                        if (existingLocationCode == zip.LocationCode)
+                        {
+                            continue;
+                        }
+                        throw new InvalidDataException(
+                            $"Conflicting location codes for ZIP {zip.Zip}: {existingLocationCode} and {zip.LocationCode}");
                     }
                     else
                     {
