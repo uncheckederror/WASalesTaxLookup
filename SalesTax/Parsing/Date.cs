@@ -34,6 +34,20 @@ namespace SalesTax.Parsing
             Year = revdate / 10000;
             Month = (revdate - Year * 10000) / 100;
             Day = revdate - Year * 10000 - Month * 100;
+
+            if (Year < 1900)
+            {
+                throw new ArgumentOutOfRangeException(nameof(revdate), "Invalid reverse date.");
+            }
+
+            try
+            {
+                _ = new DateTime(Year, Month, Day);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                throw new ArgumentOutOfRangeException(nameof(revdate), "Invalid reverse date.");
+            }
         }
 
         /// <summary>
@@ -67,7 +81,9 @@ namespace SalesTax.Parsing
             {
                 return d2 == DateTime.MinValue;
             }
-            return d1.Equals(d2);
+            return d1.Year == d2.Year &&
+                   d1.Month == d2.Month &&
+                   d1.Day == d2.Day;
         }
 
         /// <summary>

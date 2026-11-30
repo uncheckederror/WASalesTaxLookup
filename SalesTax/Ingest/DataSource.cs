@@ -27,9 +27,10 @@ namespace SalesTax.Ingest
             bool ratesUrlInvalid = true;
             int month = period.Month;
             int year = period.Year;
+            int attempts = 0;
 
             // Sometimes the time period portion of th Url won't match with the year and quarter of the file. Like when the Q1 is published the prior november.
-            while (ratesUrlInvalid)
+            while (ratesUrlInvalid && attempts < 24)
             {
                 try
                 {
@@ -38,6 +39,7 @@ namespace SalesTax.Ingest
                 }
                 catch (FlurlHttpException)
                 {
+                    attempts++;
                     if (month > 0 && year >= period.Year - 2)
                     {
                         month--;
@@ -50,6 +52,11 @@ namespace SalesTax.Ingest
                         ratesUrl = $"{baseUrl}{year}-{month:00}/{rateBaseFile}.zip";
                     }
                 }
+            }
+
+            if (ratesUrlInvalid)
+            {
+                throw new InvalidOperationException($"Unable to locate tax-rate data for {rateBaseFile}.");
             }
 
             return ratesUrl;
@@ -65,9 +72,10 @@ namespace SalesTax.Ingest
             bool zipUrlInvalid = true;
             int month = period.Month;
             int year = period.Year;
+            int attempts = 0;
 
             // Sometimes the time period portion of th Url won't match with the year and quarter of the file. Like when the Q1 is published the prior november.
-            while (zipUrlInvalid)
+            while (zipUrlInvalid && attempts < 24)
             {
                 try
                 {
@@ -76,6 +84,7 @@ namespace SalesTax.Ingest
                 }
                 catch
                 {
+                    attempts++;
                     if (month > 0 && year >= period.Year - 2)
                     {
                         month--;
@@ -88,6 +97,11 @@ namespace SalesTax.Ingest
                         zipUrl = $"{baseUrl}{year}-{month:00}/{zipBaseFile}.zip";
                     }
                 }
+            }
+
+            if (zipUrlInvalid)
+            {
+                throw new InvalidOperationException($"Unable to locate ZIP data for {zipBaseFile}.");
             }
 
             return zipUrl;
@@ -103,9 +117,10 @@ namespace SalesTax.Ingest
             bool addressUrlInvalid = true;
             int month = period.Month;
             int year = period.Year;
+            int attempts = 0;
 
             // Sometimes the time period portion of th Url won't match with the year and quarter of the file. Like when the Q1 is published the prior november.
-            while (addressUrlInvalid)
+            while (addressUrlInvalid && attempts < 24)
             {
                 try
                 {
@@ -114,6 +129,7 @@ namespace SalesTax.Ingest
                 }
                 catch
                 {
+                    attempts++;
                     if (month > 0 && year >= period.Year - 2)
                     {
                         month--;
@@ -126,6 +142,11 @@ namespace SalesTax.Ingest
                         addressUrl = $"{baseUrl}{year}-{month:00}/{stateFile}.zip";
                     }
                 }
+            }
+
+            if (addressUrlInvalid)
+            {
+                throw new InvalidOperationException($"Unable to locate address data for {stateFile}.");
             }
 
             return addressUrl;

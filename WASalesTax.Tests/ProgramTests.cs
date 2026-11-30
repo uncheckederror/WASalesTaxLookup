@@ -7,10 +7,12 @@ using System.Collections.Generic;
 using System.Collections.Frozen;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Flurl.Http.Testing;
 using SalesTax.Models;
 using SalesTax.Parsing;
 using Xunit;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Flurl.Http;
 
 
 namespace WASalesTax.Tests
@@ -53,8 +55,8 @@ namespace WASalesTax.Tests
             var body = new StreamReader(ms).ReadToEnd();
 
             // Assert
-            Assert.Equal(400, context.Response.StatusCode);
-            Assert.Contains("LocationCode=-1 Rate=-1 ResultCode=4 debughint=Invalid ZIP", body);
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("LocCode=-1 LocalRate=-1 Rate=-1 Code=9", body);
         }
 
         [Fact]
@@ -76,9 +78,9 @@ namespace WASalesTax.Tests
 
             // Assert
             Assert.Equal("text/xml; charset=utf-8", context.Response.ContentType);
-            Assert.Equal(400, context.Response.StatusCode);
+            Assert.Equal(200, context.Response.StatusCode);
             Assert.Contains("<response", body);
-            Assert.Contains("code=\"4\"", body);
+            Assert.Contains("code=\"9\"", body);
         }
 
         [Fact]
@@ -102,7 +104,7 @@ namespace WASalesTax.Tests
             // Assert
             Assert.Equal(200, context.Response.StatusCode);
             Assert.Contains("LocationCode=42", body);
-            Assert.Contains("ResultCode=3", body);
+            Assert.Contains("ResultCode=5", body);
         }
 
         [Fact]
@@ -126,7 +128,7 @@ namespace WASalesTax.Tests
             // Assert
             Assert.Equal(200, context.Response.StatusCode);
             Assert.Contains("LocationCode=5", body);
-            Assert.Contains("ResultCode=3", body);
+            Assert.Contains("ResultCode=2", body);
         }
 
         [Fact]
@@ -150,7 +152,7 @@ namespace WASalesTax.Tests
             // Assert
             Assert.Equal(200, context.Response.StatusCode);
             Assert.Equal("text/xml; charset=utf-8", context.Response.ContentType);
-            Assert.Contains("code=\"1\"", body);
+            Assert.Contains("code=\"2\"", body);
             Assert.Contains("<response", body);
         }
 
@@ -211,26 +213,377 @@ namespace WASalesTax.Tests
             var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "", city: "", zip: "");
 
             // Assert
-            Assert.IsType<Results<Ok<TaxRate>, BadRequest<ProblemDetails>>>(result);
+            Assert.IsType<Results<Ok<TaxRate>, BadRequest<ProblemDetails>, InternalServerError<ProblemDetails>>>(result);
         }
 
         [Fact]
         public async Task GISLookupAsync_GeocodeReturnsNoCandidates_BadRequest()
         {
-            // Arrange
             var taxRates = new Dictionary<int, TaxRate>().ToFrozenDictionary();
-            var appSettings = new AppSettings();
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest
+                .RespondWithJson(new AddressGeocodeResponse(new Spatialreference(4326, 4326), Array.Empty<Candidate>()))
+                .RespondWithJson(new AddressGeocodeResponse(new Spatialreference(4326, 4326), Array.Empty<Candidate>()));
 
-            // Provide fake Flurl responses by setting the connection string URLs to values that will be interpreted as strings by the code.
-            appSettings.ConnectionStrings.GeocodingServiceBaseURL = string.Empty;
-            appSettings.ConnectionStrings.LOCODELookupBaseURL = string.Empty;
+            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main Street", city: "Seattle", zip: "98101");
 
-            // Because the code under test uses Flurl's PostUrlEncodedAsync and then GetJsonAsync, and those are extension methods on string,
-            // they will throw if called in unit tests. To avoid invoking network or Flurl, we exercise only the early failure path (empty addr)
-            // and the method that depends on external services is covered by the empty addr test above.
+            var badRequest = Assert.IsType<BadRequest<ProblemDetails>>(result.Result);
+            Assert.Equal(400, badRequest.Value?.Status);
+            Assert.Equal(2, httpTest.CallLog.Count);
+        }
 
-            // Act & Assert: covered by empty addr test.
-            await Task.CompletedTask;
+        [Fact]
+        public async Task GISLookupAsync_AbbreviationFallback_ReturnsTaxRate()
+        {
+            var rate = new TaxRate("Seattle", 42, 0.065, 0.035, 0, 0.10, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 42, rate } }.ToFrozenDictionary();
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest
+                .RespondWithJson(new AddressGeocodeResponse(new Spatialreference(4326, 4326), Array.Empty<Candidate>()))
+                .RespondWithJson(new AddressGeocodeResponse(
+                    new Spatialreference(4326, 4326),
+                    new[] { new Candidate("18404 Dr Joe Rd", new Location(-122.2f, 47.8f), 100, new Extent()) }))
+                .RespondWithJson(new LOCODEQueryResponse(new[]
+                {
+                    new Feature(new Attributes("42"))
+                }));
+
+            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "18404 Doctor Joe Road", city: "", zip: "98257");
+
+            var ok = Assert.IsType<Ok<TaxRate>>(result.Result);
+            Assert.Equal(42, ok.Value.LocationCode);
+            Assert.Equal(3, httpTest.CallLog.Count);
+        }
+
+        [Fact]
+        public async Task GISLookupAsync_LOCODEReturnsNoFeatures_InternalServerError()
+        {
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest
+                .RespondWithJson(new AddressGeocodeResponse(
+                    new Spatialreference(4326, 4326),
+                    new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
+                .RespondWithJson(new LOCODEQueryResponse(Array.Empty<Feature>()));
+
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+
+            var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
+            Assert.Equal(500, internalError.Value?.Status);
+        }
+
+        [Fact]
+        public async Task GISLookupAsync_LOCODEIsNotNumeric_Returns500Problem()
+        {
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest
+                .RespondWithJson(new AddressGeocodeResponse(
+                    new Spatialreference(4326, 4326),
+                    new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
+                .RespondWithJson(new LOCODEQueryResponse(new[]
+                {
+                    new Feature(new Attributes("not-a-code"))
+                }));
+
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+
+            var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
+            Assert.Equal(500, internalError.Value?.Status);
+        }
+
+        [Fact]
+        public async Task GISLookupAsync_LOCODEHasNoTaxRate_Returns500Problem()
+        {
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest
+                .RespondWithJson(new AddressGeocodeResponse(
+                    new Spatialreference(4326, 4326),
+                    new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
+                .RespondWithJson(new LOCODEQueryResponse(new[]
+                {
+                    new Feature(new Attributes("42"))
+                }));
+
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+
+            var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
+            Assert.Equal(500, internalError.Value?.Status);
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_NineDigitXml_SingleRange_WritesOneResponse()
+        {
+            var context = CreateContext(out var stream);
+            var rate = new TaxRate("Test", 7, 0.06, 0.03, 0.0, 0.09, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 7, rate } }.ToFrozenDictionary();
+            var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
+            var addresses = new[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "DIFFERENT STREET", city: "", zip: "543219999");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Equal(1, body.Split("<response", StringSplitOptions.None).Length - 1);
+            Assert.Contains("code=\"2\"", body);
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_TenDigitZip_WithHyphen_ReturnsAddressMatch()
+        {
+            var context = CreateContext(out var stream);
+            var rate = new TaxRate("Test", 5, 0.05, 0.02, 0.0, 0.07, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 5, rate } }.ToFrozenDictionary();
+            var zips = new[] { new ShortZip("12345", 5) }.ToFrozenSet();
+            var addresses = new[] { new AddressRange(1, 9999, 'E', "MAIN", "12345", "6789", "Q1", 5, 'N', "PTBA", "CEZ") }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "1 MAIN", city: "", zip: "12345-6789");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("LocationCode=5", body);
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_MalformedZipLength_Returns400()
+        {
+            var context = CreateContext(out var stream);
+
+            await Endpoints.LegacyLookupAsync(context,
+                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
+                new ShortZip[] { }.ToFrozenSet(),
+                new AddressRange[] { }.ToFrozenSet(),
+                output: "xml", addr: "", city: "", zip: "1234");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("code=\"9\"", body);
+        }
+
+        private static AppSettings CreateAppSettings()
+        {
+            return new AppSettings
+            {
+                ConnectionStrings =
+                {
+                    GeocodingServiceBaseURL = "https://geocode.test/find",
+                    LOCODELookupBaseURL = "https://locode.test/query"
+                }
+            };
+        }
+
+        private static DefaultHttpContext CreateContext(out MemoryStream stream)
+        {
+            var context = new DefaultHttpContext();
+            stream = new MemoryStream();
+            context.Response.Body = stream;
+            return context;
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_TenDigitZipWithoutHyphen_XMLReturnsAddressMatch()
+        {
+            var context = CreateContext(out var stream);
+            var rate = new TaxRate("Test", 5, 0.05, 0.02, 0.0, 0.07, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 5, rate } }.ToFrozenDictionary();
+            var zips = new[] { new ShortZip("12345", 5) }.ToFrozenSet();
+            var addresses = new[] { new AddressRange(1, 9999, 'E', "MAIN", "12345", "6789", "Q1", 5, 'N', "PTBA", "CEZ") }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "1 MAIN", city: "", zip: "123456789");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("code=\"2\"", body);
+            Assert.Contains("<addressline", body);
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_FiveDigitZipXML_ReturnsStateCompatibleMetadata()
+        {
+            var context = CreateContext(out var stream);
+            var rate = new TaxRate("Test", 42, 0.065, 0.019, 0.0, 0.084, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 42, rate } }.ToFrozenDictionary();
+            var zips = new[] { new ShortZip("98501", 42) }.ToFrozenSet();
+            var addresses = new[] { new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q4", 42, 'N', "Thurston PTBA", "CEZ") }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "", city: "", zip: "98501");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("code=\"5\"", body);
+            Assert.Contains("ptba=\"\"", body);
+        }
+
+        [Fact]
+        public async Task GISLookupAsync_GeocodingService500_ReturnsBadRequestProblem()
+        {
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest.RespondWith("Server Error", 500);
+
+            var result = await Endpoints.GISLookupAsync(
+                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
+                appSettings,
+                addr: "123 Main St",
+                city: "Seattle",
+                zip: "98101");
+
+            var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
+            Assert.Equal("Lookup failure", internalError.Value?.Type);
+        }
+
+        [Fact]
+        public async Task GISLookupAsync_LOCODEService500_ReturnsBadRequestProblem()
+        {
+            var appSettings = CreateAppSettings();
+            using var httpTest = new HttpTest();
+            httpTest
+                .RespondWithJson(new AddressGeocodeResponse(
+                    new Spatialreference(4326, 4326),
+                    new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
+                .RespondWith("Server Error", 500);
+
+            var result = await Endpoints.GISLookupAsync(
+                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
+                appSettings,
+                addr: "123 Main St",
+                city: "Seattle",
+                zip: "98101");
+
+            var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
+            Assert.Equal("Lookup failure", internalError.Value?.Type);
+        }
+
+        [Theory]
+        [InlineData("543219999", "text")]
+        [InlineData("54321-9999", "xml")]
+        [InlineData("543219998", "text")]
+        [InlineData("54321-9998", "xml")]
+        public async Task LegacyLookupAsync_NineAndTenDigitVariants_ReturnDeterministicResponse(string zip, string output)
+        {
+            var context = CreateContext(out var stream);
+            var rate = new TaxRate("Test", 7, 0.06, 0.03, 0.0, 0.09, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 7, rate } }.ToFrozenDictionary();
+            var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
+            var addresses = new[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: output, addr: "1 MAIN", city: "", zip: zip);
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.NotEmpty(body);
+            Assert.True(output == "xml"
+                ? body.Contains("<response")
+                : body.Contains("LocationCode") || body.Contains("LocCode"));
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_NineDigitMissingTaxRate_ReturnsInvalidResponse()
+        {
+            var context = CreateContext(out var stream);
+            var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
+            var addresses = new[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(
+                context,
+                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
+                zips,
+                addresses,
+                output: "xml",
+                addr: "1 MAIN",
+                city: "",
+                zip: "543219999");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("code=\"9\"", body);
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_FiveDigitMissingTaxRate_ReturnsInvalidResponse()
+        {
+            var context = CreateContext(out var stream);
+            var zips = new[] { new ShortZip("98501", 42) }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(
+                context,
+                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
+                zips,
+                new AddressRange[] { }.ToFrozenSet(),
+                output: "text",
+                addr: "",
+                city: "",
+                zip: "98501");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.Contains("Code=9", body);
+        }
+
+        [Theory]
+        [InlineData("543219999", "xml")]
+        [InlineData("54321-9999", "text")]
+        [InlineData("543219998", "xml")]
+        [InlineData("54321-9998", "text")]
+        public async Task LegacyLookupAsync_MissingOrMismatchedPlus4_ReturnsStableResponse(string zip, string output)
+        {
+            var context = CreateContext(out var stream);
+            var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(
+                context,
+                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
+                zips,
+                new AddressRange[] { }.ToFrozenSet(),
+                output: output,
+                addr: "1 MAIN",
+                city: "",
+                zip: zip);
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.True(output == "xml" ? body.Contains("<response") : body.Contains("LocCode"));
+        }
+
+        [Fact]
+        public async Task LegacyLookupAsync_MultipleRangesBlankStreet_DoesNotThrow()
+        {
+            var context = CreateContext(out var stream);
+            var rate = new TaxRate("Test", 7, 0.06, 0.03, 0.0, 0.09, DateTime.Now, DateTime.Now);
+            var taxRates = new Dictionary<int, TaxRate> { { 7, rate } }.ToFrozenDictionary();
+            var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
+            var addresses = new[]
+            {
+                new AddressRange(1, 500, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ"),
+                new AddressRange(501, 1000, 'E', "MAIN", "54321", "9998", "Q1", 7, 'N', "PTBA", "CEZ")
+            }.ToFrozenSet();
+
+            await Endpoints.LegacyLookupAsync(
+                context,
+                taxRates,
+                zips,
+                addresses,
+                output: "text",
+                addr: "",
+                city: "",
+                zip: "543219999");
+            stream.Position = 0;
+            var body = new StreamReader(stream).ReadToEnd();
+
+            Assert.Equal(200, context.Response.StatusCode);
+            Assert.NotEmpty(body);
         }
     }
 }

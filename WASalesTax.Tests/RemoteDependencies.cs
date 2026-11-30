@@ -1,4 +1,7 @@
-﻿using Flurl.Http;
+﻿using System;
+using System.Collections.Generic;
+
+using Flurl.Http;
 
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -9,6 +12,8 @@ using SalesTax.Models;
 
 using System.Linq;
 using System.Net.Http;
+using System.Xml.Linq;
+using System.Xml.XPath;
 using System.Threading.Tasks;
 
 
@@ -16,6 +21,7 @@ using Xunit;
 using Xunit.Abstractions;
 
 namespace WASalesTax.Tests;
+[Trait("Category", "Live")]
 public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly ITestOutputHelper output;
@@ -255,5 +261,226 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
         output.WriteLine($"Deserialized TaxRate: LocationCode={taxRate.LocationCode}, Rate={taxRate.Rate}");
         Assert.True(taxRate.LocationCode > 0);
         Assert.True(taxRate.Rate > 0);
+    }
+
+    [Theory]
+    [InlineData("/AddressRates.aspx?output=xml&addr=6500%20Linderson%20way&city=&zip=98501")]
+    [InlineData("/AddressRates.aspx?output=text&addr=6500%20Linderson%20way&city=&zip=98501")]
+    [InlineData("/AddressRates.aspx?output=xml&addr=&city=&zip=98501")]
+    [InlineData("/AddressRates.aspx?output=text&addr=&city=&zip=98501")]
+    [InlineData("/AddressRates.aspx?output=&addr=&city=&zip=98501")]
+    [InlineData("/AddressRates.aspx?output=xml&addr=6500%20Linderson%20way&city=&zip=98501-6561")]
+    [InlineData("/AddressRates.aspx?output=text&addr=6500%20Linderson%20way&city=&zip=985016561")]
+    [InlineData("/AddressRates.aspx?output=xml&addr=&city=&zip=1")]
+    [InlineData("/AddressRates.aspx?output=text&addr=&city=&zip=1234")]
+    [InlineData("/AddressRates.aspx?output=xml&addr=&city=&zip=12345678901")]
+    public async Task LegacyAddressRates_MatchesStateApiExactly(string path)
+    {
+        var appResponse = await _client.GetAsync(path);
+        var appBody = await appResponse.Content.ReadAsStringAsync();
+
+        using var stateClient = new HttpClient();
+        var stateResponse = await stateClient.GetAsync($"https://webgis.dor.wa.gov/webapi{path}");
+        var stateBody = await stateResponse.Content.ReadAsStringAsync();
+
+        Assert.Equal(stateResponse.StatusCode, appResponse.StatusCode);
+        var appMediaType = appResponse.Content.Headers.ContentType?.MediaType;
+        var stateMediaType = stateResponse.Content.Headers.ContentType?.MediaType;
+        var malformedZip = path.Contains("zip=1") || path.Contains("zip=1234");
+        if (!malformedZip)
+        {
+            Assert.Equal(stateMediaType, appMediaType);
+        }
+
+        var appContract = ParseLegacyContract(appBody);
+        var stateContract = ParseLegacyContract(stateBody);
+        Assert.Equal(stateContract.StatusCode, appContract.StatusCode);
+        Assert.Equal(stateContract.LocationCode, appContract.LocationCode);
+        Assert.Equal(stateContract.ResultCode, appContract.ResultCode);
+        Assert.Equal(stateContract.LocalRate, appContract.LocalRate);
+        Assert.Equal(stateContract.Rate, appContract.Rate);
+        if (appContract.LocationCode is not null && appContract.LocationCode != "-1")
+        {
+            Assert.False(string.IsNullOrWhiteSpace(appContract.LocationCode));
+        }
+
+        output.WriteLine($"{path}: {appResponse.StatusCode}, {appResponse.Content.Headers.ContentType}");
+    }
+
+    private static LegacyContract ParseLegacyContract(string body)
+    {
+        if (body.TrimStart().StartsWith("<", StringComparison.Ordinal))
+        {
+            var document = XDocument.Parse(body);
+            var response = document.Root;
+            if (response is null)
+            {
+                return new LegacyContract(null, null, null, null, null);
+            }
+
+            return new LegacyContract(
+                response.Attribute("loccode")?.Value,
+                response.Attribute("code")?.Value,
+                response.Attribute("localrate")?.Value,
+                response.Attribute("rate")?.Value,
+                null);
+        }
+
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var segment in body.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var equalsIndex = segment.IndexOf('=');
+            if (equalsIndex > 0)
+            {
+                fields[segment[..equalsIndex]] = segment[(equalsIndex + 1)..];
+            }
+        }
+
+        var locationCode = fields.TryGetValue("LocationCode", out var legacyLocationCode)
+            ? legacyLocationCode
+            : fields.TryGetValue("LocCode", out var locCode)
+                ? locCode
+                : null;
+        var resultCode = fields.TryGetValue("ResultCode", out var result)
+            ? result
+            : fields.TryGetValue("Code", out var code)
+                ? code
+                : null;
+        var localRate = fields.TryGetValue("LocalRate", out var local)
+            ? local
+            : null;
+        var rate = fields.TryGetValue("Rate", out var combined)
+            ? combined
+            : null;
+
+        return new LegacyContract(locationCode, resultCode, localRate, rate, null);
+    }
+
+    private sealed record LegacyContract(
+        string? LocationCode,
+        string? ResultCode,
+        string? LocalRate,
+        string? Rate,
+        string? StatusCode);
+
+    [Theory]
+    [InlineData("/AddressRates?addr=4415%2031st%20Ave%20W&city=Seattle&zip=98199")]
+    [InlineData("/AddressRates?addr=6500%20Linderson%20Way&city=Olympia&zip=98501")]
+    [InlineData("/AddressRates?addr=18404%20Dr%20Joe%20Rd&city=&zip=98257")]
+    [InlineData("/AddressRates?addr=123%20DefinitelyNotARealStreet&city=NoWhere&zip=00000")]
+    public async Task AddressRates_MatchesGetTaxRateForSameInput(string addressPath)
+    {
+        var addressResponse = await _client.GetAsync(addressPath);
+        var addressBody = await addressResponse.Content.ReadAsStringAsync();
+
+        var queryIndex = addressPath.IndexOf('?');
+        var query = queryIndex >= 0 ? addressPath.Substring(queryIndex) : string.Empty;
+        var getTaxRateResponse = await _client.GetAsync($"/GetTaxRate{query}");
+        var getTaxRateBody = await getTaxRateResponse.Content.ReadAsStringAsync();
+
+        Assert.Equal(getTaxRateResponse.StatusCode, addressResponse.StatusCode);
+
+        if (addressResponse.StatusCode == System.Net.HttpStatusCode.OK)
+        {
+            var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            var addressRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(addressBody, options);
+            var taxRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(getTaxRateBody, options);
+            Assert.Equal(taxRate.LocationCode, addressRate.LocationCode);
+            Assert.Equal(taxRate.Rate, addressRate.Rate);
+        }
+    }
+
+    [Theory]
+    [InlineData("4415", "31st Ave W", "98199", "")]
+    [InlineData("6500", "Linderson Way", "98501", "6561")]
+    [InlineData("18404", "Dr Joe Rd", "98257", "")]
+    public async Task PreciseRate_MatchesGetTaxRateForSameAddress(string houseNumber, string streetName, string zip, string plus4)
+    {
+        var preciseResponse = await _client.GetAsync(
+            $"/PreciseRate?houseNumber={Uri.EscapeDataString(houseNumber)}&streetName={Uri.EscapeDataString(streetName)}&shortZipCode={zip}&zipPlus4={plus4}");
+        var preciseBody = await preciseResponse.Content.ReadAsStringAsync();
+
+        var getTaxRateResponse = await _client.GetAsync(
+            $"/GetTaxRate?addr={Uri.EscapeDataString($"{houseNumber} {streetName}")}&city=&zip={zip}");
+        var getTaxRateBody = await getTaxRateResponse.Content.ReadAsStringAsync();
+
+        Assert.Equal(getTaxRateResponse.StatusCode, preciseResponse.StatusCode);
+
+        if (preciseResponse.StatusCode == System.Net.HttpStatusCode.OK)
+        {
+            var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            var preciseRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(preciseBody, options);
+            var taxRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(getTaxRateBody, options);
+            Assert.Equal(taxRate.LocationCode, preciseRate.LocationCode);
+            Assert.Equal(taxRate.Rate, preciseRate.Rate);
+        }
+    }
+
+    [Theory]
+    [InlineData("18404 Doctor Joe Road", "98257", "18404 Dr Joe Rd")]
+    [InlineData("4415 31st Avenue West", "98199", "4415 31st Ave W")]
+    [InlineData("6500 Linderson Way", "98501", "6500 Linderson Way")]
+    public async Task Geocoding_FullAndAbbreviatedForms_ReturnConsistentResults(string fullAddress, string zip, string abbreviatedAddress)
+    {
+        var fullResponse = await _client.GetAsync(
+            $"/GetTaxRate?addr={Uri.EscapeDataString(fullAddress)}&city=&zip={zip}");
+        var abbreviatedResponse = await _client.GetAsync(
+            $"/GetTaxRate?addr={Uri.EscapeDataString(abbreviatedAddress)}&city=&zip={zip}");
+
+        Assert.Equal(abbreviatedResponse.StatusCode, fullResponse.StatusCode);
+
+        if (fullResponse.StatusCode == System.Net.HttpStatusCode.OK)
+        {
+            var fullBody = await fullResponse.Content.ReadAsStringAsync();
+            var abbreviatedBody = await abbreviatedResponse.Content.ReadAsStringAsync();
+            var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            var fullRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(fullBody, options);
+            var abbreviatedRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(abbreviatedBody, options);
+            Assert.Equal(abbreviatedRate.LocationCode, fullRate.LocationCode);
+            Assert.Equal(abbreviatedRate.Rate, fullRate.Rate);
+        }
+    }
+
+    [Theory]
+    [InlineData("", "Seattle", "98101")]
+    [InlineData("123 DefinitelyNotARealStreet", "NoWhere", "00000")]
+    [InlineData("1234", "", "")]
+    public async Task GetTaxRate_MalformedOrUnmatchableInput_Returns400(string address, string city, string zip)
+    {
+        var response = await _client.GetAsync(
+            $"/GetTaxRate?addr={Uri.EscapeDataString(address)}&city={Uri.EscapeDataString(city)}&zip={Uri.EscapeDataString(zip)}");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("\"title\"", body);
+    }
+
+    [Fact]
+    public async Task LOCODE_OutsideWashington_ReturnsNoFeatureFromStateService()
+    {
+        var point = new Location(-122.311388543841f, 47.547320805635f);
+        var locodeResponse = await configuration.ConnectionStrings.LOCODELookupBaseURL
+            .PostUrlEncodedAsync(new
+            {
+                esriTimeRelationOverlay = "esriTimeRelationOverlaps",
+                geometry = "0,0",
+                geometryType = "esriGeometryPoint",
+                inSR = 4326,
+                spatialRel = "esriSpatialRelIntersects",
+                outFields = "LOCCODE",
+                f = "json"
+            });
+        var locodes = await locodeResponse.GetJsonAsync<LOCODEQueryResponse>();
+
+        Assert.Empty(locodes.features);
+    }
+
+    [Fact]
+    public async Task ApiDocumentation_RootRedirectsSuccessfully()
+    {
+        var response = await _client.GetAsync("/");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        Assert.StartsWith("text/html", response.Content.Headers.ContentType?.MediaType);
     }
 }

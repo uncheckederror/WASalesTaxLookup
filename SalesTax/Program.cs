@@ -34,9 +34,7 @@ Log.Logger = new LoggerConfiguration()
 Log.Information("The WA Sales Tax Rate Lookup API is starting up.");
 
 // Get the configuration keys
-var config = new ConfigurationBuilder()
-        .AddJsonFile("appsettings.json", optional: false)
-        .Build();
+var config = builder.Configuration;
 var typedConfig = new AppSettings();
 config.Bind(typedConfig);
 builder.Services.AddSingleton(typedConfig);
@@ -44,37 +42,48 @@ builder.Services.AddSingleton(typedConfig);
 builder.Services.AddProblemDetails();
 
 List<string> urls = [];
-
-var ingestRates = Task.Run(async () =>
+if (builder.Environment.IsEnvironment("Testing"))
 {
-    string ratesUrl = await DataSource.GetTaxRatesURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
-    var rates = await DataSource.TryIngestTaxRatesAsync(ratesUrl);
-    builder.Services.AddSingleton(rates);
-    urls.Add(ratesUrl);
-});
-
-if (typedConfig.EnableLegacy)
-{
-    var ingestZips = Task.Run(async () =>
+    var testRate = new TaxRate("Test", 42, 0.065, 0.019, 0, 0.084, new DateTime(2024, 1, 1), new DateTime(2100, 12, 31));
+    builder.Services.AddSingleton(new Dictionary<int, TaxRate> { { 42, testRate } }.ToFrozenDictionary());
+    builder.Services.AddSingleton(new[] { new ShortZip("98501", 42) }.ToFrozenSet());
+    builder.Services.AddSingleton(new[]
     {
-        string zipsUrl = await DataSource.GetZipsURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
-        var zips = await DataSource.TryIngestShortZipCodesAsync(zipsUrl);
-        builder.Services.AddSingleton(zips);
-    });
-
-    var ingestAddresses = Task.Run(async () =>
-    {
-        string addressUrl = await DataSource.GetAddressesURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
-        var addresses = await DataSource.TryIngestAddressesAsync(addressUrl);
-        builder.Services.AddSingleton(addresses);
-    });
-
-    // Broken into separte tasks and run in parallel to reduce the startup time of the app.
-    await Task.WhenAll(ingestRates, ingestZips, ingestAddresses);
+        new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "")
+    }.ToFrozenSet());
 }
 else
 {
-    await ingestRates;
+    var ingestRates = Task.Run(async () =>
+    {
+        string ratesUrl = await DataSource.GetTaxRatesURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
+        var rates = await DataSource.TryIngestTaxRatesAsync(ratesUrl);
+        builder.Services.AddSingleton(rates);
+        urls.Add(ratesUrl);
+    });
+
+    if (typedConfig.EnableLegacy)
+    {
+        var ingestZips = Task.Run(async () =>
+        {
+            string zipsUrl = await DataSource.GetZipsURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
+            var zips = await DataSource.TryIngestShortZipCodesAsync(zipsUrl);
+            builder.Services.AddSingleton(zips);
+        });
+
+        var ingestAddresses = Task.Run(async () =>
+        {
+            string addressUrl = await DataSource.GetAddressesURLAsync(typedConfig.ConnectionStrings.BaseDataUrl);
+            var addresses = await DataSource.TryIngestAddressesAsync(addressUrl);
+            builder.Services.AddSingleton(addresses);
+        });
+
+        await Task.WhenAll(ingestRates, ingestZips, ingestAddresses);
+    }
+    else
+    {
+        await ingestRates;
+    }
 }
 
 Log.Information("Ingest(s) completed.");
@@ -235,9 +244,16 @@ public static class Endpoints
         [Description("The 5 digit Zip Code. (ex. \"98501\") Plus4 Zip Codes are optional. (ex. \"98501-6561\" or \"985016561\" )")] string zip = ""
     )
     {
-        bool useXml = false;
-        useXml = output is "xml";
-        string xmlStart = "<?xml version=\"1.0\" encoding=\"utf-8\"?>";
+        bool useXml = output is "xml";
+        bool useText = output is "text";
+        if (output is "" && context.Request.Query.Count == 0)
+        {
+            useText = true;
+        }
+        bool hasSupportedOutput = useXml || useText;
+        string xmlStart = hasSupportedOutput
+            ? "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            : "<?xml version=\"1.0\" encoding=\"utf-8\"?>";
         if (useXml)
         {
             context.Response.ContentType = "text/xml; charset=utf-8";
@@ -248,6 +264,20 @@ public static class Endpoints
         }
 
         zip = zip.Trim();
+
+        if (!hasSupportedOutput)
+        {
+            context.Response.StatusCode = 200;
+            if (useXml)
+            {
+                await context.Response.WriteAsync(xmlStart + "<response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"missing parameter.  output, address and zipcode must be present.\" />");
+            }
+            else
+            {
+                await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=missing parameter.  output, address and zipcode must be present.");
+            }
+            return;
+        }
 
         // Fail fast on invalid zip codes.
         if (!string.IsNullOrWhiteSpace(zip) && (zip.Length == 5 || zip.Length == 9 || zip.Length == 10))
@@ -275,32 +305,44 @@ public static class Endpoints
             // If no zip code if found return an invalid response.
             if (string.IsNullOrWhiteSpace(matchingZip.Zip))
             {
-                context.Response.StatusCode = 400;
+                context.Response.StatusCode = 200;
 
                 if (useXml)
                 {
-                    await context.Response.WriteAsync(xmlStart + "<response loccode=\"\" localrate=\"\" rate=\"\" code=\"4\" debughint=\"Invalid ZIP\"><addressline/><rate/></response>");
+                    await context.Response.WriteAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"Zipcode is invalid format.\" />");
                 }
                 else
                 {
-                    await context.Response.WriteAsync("LocationCode=-1 Rate=-1 ResultCode=4 debughint=Invalid ZIP");
+                    await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=Zipcode is invalid format.");
                 }
             }
             else if (string.IsNullOrWhiteSpace(addr) && zip.Length == 5)
             {
                 // 5 digit ZIP only, no address provided.
-                var rate = TaxRates[matchingZip.LocationCode];
+                if (!TaxRates.TryGetValue(matchingZip.LocationCode, out var rate))
+                {
+                    context.Response.StatusCode = 200;
+                    if (useXml)
+                    {
+                        await context.Response.WriteAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"Missing tax rate.\" />");
+                    }
+                    else
+                    {
+                        await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=Missing tax rate.");
+                    }
+                    return;
+                }
 
                 context.Response.StatusCode = 200;
 
                 if (useXml)
                 {
                     var relatedAddressRange = AddressRanges.Where(x => x.ZipCode == matchingZip.Zip).FirstOrDefault();
-                    await context.Response.WriteAsync(xmlStart + $"<response loccode=\"{rate.LocationCode}\" localrate=\"{rate.Local.ToString().TrimStart('0')}\" rate=\"{rate.Rate.ToString().TrimStart('0')}\" code=\"5\" xmlns=\"\"><addressline code=\"{rate.LocationCode}\" state=\"WA\" zip=\"{matchingZip.Zip}\" period=\"{Period.CurrentPeriod().PeriodLit}\" rta=\"{relatedAddressRange.RTA}\" ptba=\"{relatedAddressRange.PTBAName}\" cez=\"{relatedAddressRange.CEZName}\" />{rate.ToXML()}</response>");
+                    await context.Response.WriteAsync(xmlStart + $"<response loccode=\"{rate.LocationCode}\" localrate=\"{rate.Local.ToString().TrimStart('0')}\" rate=\"{rate.Rate.ToString().TrimStart('0')}\" code=\"5\" xmlns=\"\"><addressline code=\"{rate.LocationCode}\" state=\"WA\" zip=\"{matchingZip.Zip}\" period=\"{Period.CurrentPeriod().PeriodLit}\" rta=\"{relatedAddressRange.RTA}\" ptba=\"\" cez=\"\" />{rate.ToXML()}</response>");
                 }
                 else
                 {
-                    await context.Response.WriteAsync($"LocationCode={rate.LocationCode} Rate={rate.Rate:.0000} ResultCode=3");
+                    await context.Response.WriteAsync($"LocationCode={rate.LocationCode} Rate={rate.Rate.ToString().TrimStart('0')} ResultCode=5");
                 }
             }
             else
@@ -317,17 +359,32 @@ public static class Endpoints
                     {
                         var match = relatedAddressRanges.FirstOrDefault();
 
-                        var rate = TaxRates[match.LocationCode];
+                        if (!TaxRates.TryGetValue(match.LocationCode, out var rate))
+                        {
+                            context.Response.StatusCode = 200;
+                            if (useXml)
+                            {
+                                await context.Response.WriteAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"Missing tax rate.\" />");
+                            }
+                            else
+                            {
+                                await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=Missing tax rate.");
+                            }
+                            return;
+                        }
                         context.Response.StatusCode = 200;
 
                         if (useXml)
                         {
-                            await context.Response.WriteAsync(xmlStart + $"<response loccode=\"{rate.LocationCode}\" localrate=\"{rate.Local.ToString().TrimStart('0')}\" rate=\"{rate.Rate.ToString().TrimStart('0')}\" code=\"1\" xmlns=\"\">{match.ToXML()}{rate.ToXML()}</response>");
+                            var parsedAddress = new AddressLineTokenizer(addr);
+                            var parsedHouse = int.TryParse(parsedAddress.House?.Lexum, out var houseNumber) ? houseNumber : 0;
+                            await context.Response.WriteAsync(xmlStart + $"<response loccode=\"{rate.LocationCode}\" localrate=\"{rate.Local.ToString().TrimStart('0')}\" rate=\"{rate.Rate.ToString().TrimStart('0')}\" code=\"2\" xmlns=\"\">{match.ToXML(parsedHouse)}{rate.ToXML()}</response>");
                         }
                         else
                         {
-                            await context.Response.WriteAsync($"LocationCode={rate.LocationCode} Rate={rate.Rate.ToString().TrimStart('0')} ResultCode=3");
+                            await context.Response.WriteAsync($"LocationCode={rate.LocationCode} Rate={rate.Rate.ToString().TrimStart('0')} ResultCode=2");
                         }
+                        return;
                     }
                 }
                 else
@@ -338,15 +395,15 @@ public static class Endpoints
                 // Fail fast if no address ranges for this zip can be found.
                 if (relatedAddressRanges is null || relatedAddressRanges.Count == 0)
                 {
-                    context.Response.StatusCode = 400;
+                    context.Response.StatusCode = 200;
 
                     if (useXml)
                     {
-                        await context.Response.WriteAsync(xmlStart + "<response loccode=\"\" localrate=\"\" rate=\"\" code=\"4\" debughint=\"Invalid ZIP\"><addressline/><rate/></response>");
+                        await context.Response.WriteAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"Zipcode is invalid format.\" />");
                     }
                     else
                     {
-                        await context.Response.WriteAsync("LocationCode=-1 Rate=-1 ResultCode=4 debughint=Invalid ZIP");
+                        await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=Zipcode is invalid format.");
                     }
                 }
                 else
@@ -387,7 +444,19 @@ public static class Endpoints
                         else
                         {
                             // Return the tax rate for the matching address range.
-                            var rate = TaxRates[match.LocationCode];
+                            if (!TaxRates.TryGetValue(match.LocationCode, out var rate))
+                            {
+                                context.Response.StatusCode = 200;
+                                if (useXml)
+                                {
+                                    await context.Response.WriteAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"Missing tax rate.\" />");
+                                }
+                                else
+                                {
+                                    await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=Missing tax rate.");
+                                }
+                                return;
+                            }
                             context.Response.StatusCode = 200;
 
                             var check = int.TryParse(parsedStreetAddress.House.Lexum, out int houseNumber);
@@ -408,18 +477,18 @@ public static class Endpoints
         }
         else
         {
-            context.Response.StatusCode = 400;
+            context.Response.StatusCode = 200;
             if (useXml)
             {
-                await context.Response.WriteAsync(xmlStart + "<response loccode=\"\" localrate=\"\" rate=\"\" code=\"4\" debughint=\"Invalid ZIP\"><addressline/><rate/></response>");
+                await context.Response.WriteAsync("<?xml version=\"1.0\" encoding=\"UTF-8\" ?><response loccode=\"-1\" localrate=\"-1\" rate=\"-1\" code=\"9\" debughint=\"Zipcode is invalid format.\" />");
             }
             else
             {
-                await context.Response.WriteAsync("LocationCode=-1 Rate=-1 ResultCode=4 debughint=Invalid ZIP");
+                await context.Response.WriteAsync("LocCode=-1 LocalRate=-1 Rate=-1 Code=9 debughint=Zipcode is invalid format.");
             }
         }
     }
-    public static async Task<Results<Ok<TaxRate>, BadRequest<ProblemDetails>>> GISLookupAsync
+    public static async Task<Results<Ok<TaxRate>, BadRequest<ProblemDetails>, InternalServerError<ProblemDetails>>> GISLookupAsync
     (
         [FromServices] FrozenDictionary<int, TaxRate> TaxRates,
         [FromServices] AppSettings AppSettings,
@@ -437,17 +506,31 @@ public static class Endpoints
 
         // The ZIP code and city are optional in this geocoder, but you have to supply one or the other. So we're not going to validate either.
         // First, try geocoding with the original address
-        var geocodeResponse = await AppSettings.ConnectionStrings.GeocodingServiceBaseURL
-           .PostUrlEncodedAsync(new
-           {
-               Address = addr,
-               City = city,
-               Postal = zip,
-               matchOutOfRange = true,
-               f = "json"
-           });
+        AddressGeocodeResponse validAddresses;
+        try
+        {
+            var geocodeResponse = await AppSettings.ConnectionStrings.GeocodingServiceBaseURL
+               .PostUrlEncodedAsync(new
+               {
+                   Address = addr,
+                   City = city,
+                   Postal = zip,
+                   matchOutOfRange = true,
+                   f = "json"
+               });
 
-        var validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
+            validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
+        }
+        catch (FlurlHttpException)
+        {
+            return TypedResults.InternalServerError(new ProblemDetails()
+            {
+                Status = 500,
+                Title = "Geocoding service failure",
+                Type = "Lookup failure",
+                Detail = "The geocoding service failed to process the address."
+            });
+        }
 
         // If the original address doesn't return any results, try with abbreviated form as fallback
         if (validAddresses.candidates.Length is 0)
@@ -457,17 +540,30 @@ public static class Endpoints
             // Only retry if abbreviation actually changed the address
             if (abbreviatedAddr != addr)
             {
-                geocodeResponse = await AppSettings.ConnectionStrings.GeocodingServiceBaseURL
-                   .PostUrlEncodedAsync(new
-                   {
-                       Address = abbreviatedAddr,
-                       City = city,
-                       Postal = zip,
-                       matchOutOfRange = true,
-                       f = "json"
-                   });
+                try
+                {
+                    var geocodeResponse = await AppSettings.ConnectionStrings.GeocodingServiceBaseURL
+                       .PostUrlEncodedAsync(new
+                       {
+                           Address = abbreviatedAddr,
+                           City = city,
+                           Postal = zip,
+                           matchOutOfRange = true,
+                           f = "json"
+                       });
 
-                validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
+                    validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
+                }
+                catch (FlurlHttpException)
+                {
+                    return TypedResults.InternalServerError(new ProblemDetails()
+                    {
+                        Status = 500,
+                        Title = "Geocoding service failure",
+                        Type = "Lookup failure",
+                        Detail = "The geocoding service failed to process the address."
+                    });
+                }
             }
         }
 
@@ -479,38 +575,57 @@ public static class Endpoints
 
         var topAddress = validAddresses.candidates.FirstOrDefault().location;
 
-        var locodeResponse = await AppSettings.ConnectionStrings.LOCODELookupBaseURL
-                   .PostUrlEncodedAsync(new
-                   {
-                       esriTimeRelationOverlay = "esriTimeRelationOverlaps",
-                       geometry = $"{topAddress.x}, {topAddress.y}",
-                       geometryType = "esriGeometryPoint",
-                       inSR = validAddresses.spatialReference.wkid,
-                       spatialRel = "esriSpatialRelIntersects",
-                       outFields = "LOCCODE",
-                       f = "json"
-                   });
+        LOCODEQueryResponse locodes;
+        try
+        {
+            var locodeResponse = await AppSettings.ConnectionStrings.LOCODELookupBaseURL
+                       .PostUrlEncodedAsync(new
+                       {
+                           esriTimeRelationOverlay = "esriTimeRelationOverlaps",
+                           geometry = $"{topAddress.x}, {topAddress.y}",
+                           geometryType = "esriGeometryPoint",
+                           inSR = validAddresses.spatialReference.wkid,
+                           spatialRel = "esriSpatialRelIntersects",
+                           outFields = "LOCCODE",
+                           f = "json"
+                       });
 
-        var locodes = await locodeResponse.GetJsonAsync<LOCODEQueryResponse>();
-        string locode = locodes.features.FirstOrDefault().attributes.LOCCODE;
+            locodes = await locodeResponse.GetJsonAsync<LOCODEQueryResponse>();
+        }
+        catch (FlurlHttpException)
+        {
+            return TypedResults.InternalServerError(new ProblemDetails()
+            {
+                Status = 500,
+                Title = "LOCODE service failure",
+                Type = "Lookup failure",
+                Detail = "The LOCODE service failed to process the coordinates."
+            });
+        }
+        if (locodes.features is null || locodes.features.Length == 0)
+        {
+            return TypedResults.InternalServerError(new ProblemDetails() { Status = 500, Title = "LOCODE lookup failed", Type = "Lookup failure", Detail = "The LOCODE service returned no features for the geocoded coordinates." });
+        }
+
+        string locode = locodes.features[0].attributes.LOCCODE;
 
         if (string.IsNullOrWhiteSpace(locode))
         {
-            return TypedResults.BadRequest(new ProblemDetails() { Status = 400, Title = "Failed to find address", Type = "Lookup failure", Detail = $"Failed to geocoded the address provided. Please try another address, or reformat the current address." });
+            return TypedResults.InternalServerError(new ProblemDetails() { Status = 500, Title = "LOCODE lookup failed", Type = "Lookup failure", Detail = "The LOCODE service returned an empty LOCODE." });
         }
 
         bool validInt = int.TryParse(locode, out int LOCODE);
 
         if (!validInt)
         {
-            return TypedResults.BadRequest(new ProblemDetails() { Status = 500, Title = "Failed match address", Type = "Lookup failure", Detail = "Failed to find a valid LOCODE for the coordinates geocoded for the address provided. Please try another address, or reformat the current address." });
+            return TypedResults.InternalServerError(new ProblemDetails() { Status = 500, Title = "Failed match address", Type = "Lookup failure", Detail = "Failed to find a valid LOCODE for the coordinates geocoded for the address provided. Please try another address, or reformat the current address." });
         }
 
         bool matchRate = TaxRates.TryGetValue(LOCODE, out var taxRate);
 
         if (!matchRate)
         {
-            return TypedResults.BadRequest(new ProblemDetails() { Status = 500, Title = "Failed to match tax rate", Type = "Lookup failure", Detail = "Failed found a valid LOCODE for the provided address, but no matching Tax Rate was found for this LOCODE. Did the Tax Rates ingest correctly?" });
+            return TypedResults.InternalServerError(new ProblemDetails() { Status = 500, Title = "Failed to match tax rate", Type = "Lookup failure", Detail = "Failed found a valid LOCODE for the provided address, but no matching Tax Rate was found for this LOCODE. Did the Tax Rates ingest correctly?" });
         }
 
         return TypedResults.Ok(taxRate);
