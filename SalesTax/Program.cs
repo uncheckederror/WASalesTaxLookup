@@ -255,26 +255,6 @@ builder.Services.AddOpenApi(options =>
                 legacyAspxOperation.Deprecated = true;
             }
         }
-        if (document.Paths.TryGetValue("/AddressRates", out var legacyAddressPath)
-            && legacyAddressPath is not null)
-        {
-            if (legacyAddressPath.Operations is not null
-                && legacyAddressPath.Operations.TryGetValue(System.Net.Http.HttpMethod.Get, out var legacyAddressOperation)
-                && legacyAddressOperation is not null)
-            {
-                legacyAddressOperation.Deprecated = true;
-            }
-        }
-        if (document.Paths.TryGetValue("/PreciseRate", out var preciseRatePath)
-            && preciseRatePath is not null)
-        {
-            if (preciseRatePath.Operations is not null
-                && preciseRatePath.Operations.TryGetValue(System.Net.Http.HttpMethod.Get, out var preciseRateOperation)
-                && preciseRateOperation is not null)
-            {
-                preciseRateOperation.Deprecated = true;
-            }
-        }
 
         // https://github.com/scalar/scalar/discussions/4468
         document.Servers = [];
@@ -477,22 +457,6 @@ app.MapGet("/.well-known/api-catalog",
                     path = "/AddressRates.aspx",
                     method = "GET",
                     status = typedConfig.EnableLegacy ? "enabled" : "disabled",
-                    deprecated = true,
-                    replacement = "/GetTaxRate"
-                },
-                new
-                {
-                    path = "/AddressRates",
-                    method = "GET",
-                    status = "enabled",
-                    deprecated = true,
-                    replacement = "/GetTaxRate"
-                },
-                new
-                {
-                    path = "/PreciseRate",
-                    method = "GET",
-                    status = "enabled",
                     deprecated = true,
                     replacement = "/GetTaxRate"
                 }
@@ -711,119 +675,6 @@ if (typedConfig.EnableLegacy)
         "- Code 5: Only 5-digit ZIP provided\n\n" +
         "**Example:** `/AddressRates.aspx?addr=6500%20Linderson%20Way&city=Olympia&zip=98501&output=xml`");
 }
-
-// Exists only to preserve compatibility, not intened for new clients.
-app.MapGet("/AddressRates",
-    async ([FromServices] TaxDataSnapshotStore SnapshotStore,
-           [FromServices] AppSettings AppSettings,
-           [FromServices] LookupCacheService LookupCache,
-           [FromServices] SalesTax.Observability.SalesTaxMetrics metrics,
-           string addr = "",
-           string city = "",
-           string zip = "") =>
-    {
-        if (!SnapshotStore.IsReady)
-        {
-            return Results.Json(
-                new ProblemDetails
-                {
-                    Status = 503,
-                    Title = "Service not ready",
-                    Type = "Readiness failure",
-                    Detail = "Required tax datasets have not been ingested successfully."
-                },
-                statusCode: StatusCodes.Status503ServiceUnavailable);
-        }
-
-        var snapshot = SnapshotStore.Current;
-        return await Endpoints.GISLookupAsync(
-            snapshot.TaxRates,
-            AppSettings,
-            addr,
-            city,
-            zip,
-            default,
-            LookupCache,
-            snapshot,
-            metrics);
-    })
-    .WithName("LegacyAddressRates2")
-    .WithTags("Legacy")
-    .ExcludeFromDescription();
-
-// Exists only to preserve compatibility, not intened for new clients.
-app.MapGet("/PreciseRate",
-    async ([FromServices] TaxDataSnapshotStore SnapshotStore,
-           [FromServices] AppSettings AppSettings,
-           [FromServices] LookupCacheService LookupCache,
-           [FromServices] SalesTax.Observability.SalesTaxMetrics metrics,
-    int houseNumber, string streetName, string shortZipCode, string zipPlus4
-    ) =>
-    {
-        if (!SnapshotStore.IsReady)
-        {
-            return Results.Json(
-                new ProblemDetails
-                {
-                    Status = 503,
-                    Title = "Service not ready",
-                    Type = "Readiness failure",
-                    Detail = "Required tax datasets have not been ingested successfully."
-                },
-                statusCode: StatusCodes.Status503ServiceUnavailable);
-        }
-
-        var snapshot = SnapshotStore.Current;
-        var normalizedZip = shortZipCode.Trim();
-        if (!string.IsNullOrWhiteSpace(zipPlus4))
-        {
-            var plus4 = zipPlus4.Trim().Replace("-", string.Empty, StringComparison.Ordinal);
-            if (!plus4.All(char.IsDigit) || plus4.Length != 4)
-            {
-                return Results.Json(
-                    new ProblemDetails
-                    {
-                        Status = 400,
-                        Title = "Invalid zipPlus4",
-                        Type = "Validation failure",
-                        Detail = "zipPlus4 must contain exactly 4 digits."
-                    },
-                    statusCode: StatusCodes.Status400BadRequest);
-            }
-
-            var zipCode = new ShortZip(normalizedZip, 0);
-            var preciseRange = snapshot.AddressRanges.FirstOrDefault(range =>
-                range.ZipCode == normalizedZip
-                && range.ZipCodePlus4 == plus4
-                && range.AddressRangeLowerBound is not null
-                && range.AddressRangeUpperBound is not null
-                && houseNumber >= range.AddressRangeLowerBound
-                && houseNumber <= range.AddressRangeUpperBound);
-            if (preciseRange is not null
-                && snapshot.TaxRates.TryGetValue(preciseRange.LocationCode, out var preciseRate)
-                && preciseRate.IsEffectiveAt(DateTime.UtcNow))
-            {
-                return TypedResults.Ok(preciseRate);
-            }
-        }
-
-        var zip = string.IsNullOrWhiteSpace(zipPlus4)
-            ? normalizedZip
-            : $"{normalizedZip}{zipPlus4.Trim().Replace("-", string.Empty, StringComparison.Ordinal)}";
-        return await Endpoints.GISLookupAsync(
-            snapshot.TaxRates,
-            AppSettings,
-            $"{houseNumber} {streetName}",
-            string.Empty,
-            zip,
-            default,
-            LookupCache,
-            snapshot,
-            metrics);
-    })
-    .WithName("LegacyPreciseRate")
-    .WithTags("Legacy")
-    .ExcludeFromDescription();
 
 // This sets the root of the app to the interactive docs, suppressed from the docs as it's purely for convenience.
 app.MapGet("/", () => TypedResults.LocalRedirect("/scalar/v1"))

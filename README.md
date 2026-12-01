@@ -43,8 +43,6 @@ These endpoints are deprecated for new integrations. Use `/GetTaxRate` when poss
 | Method | Path | Compatibility behavior |
 | --- | --- | --- |
 | `GET` | `/AddressRates.aspx` | DOR-style XML or text response format. |
-| `GET` | `/AddressRates` | Legacy address lookup compatibility. |
-| `GET` | `/PreciseRate` | Legacy precise lookup compatibility, including `zipPlus4` precision. |
 
 ## Snapshot refresh behavior
 
@@ -72,7 +70,7 @@ dotnet restore WASalesTax.sln
 dotnet run --project SalesTax/SalesTax.csproj
 ```
 
-Open `http://localhost:5000/scalar/v1` unless the application is configured with a different URL.
+Open `http://localhost:5069/scalar/v1` when using launchSettings, or set `ASPNETCORE_URLS=http://localhost:5000` for a fixed local port.
 
 ### Docker
 

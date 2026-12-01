@@ -375,59 +375,6 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
         string? StatusCode);
 
     [Theory]
-    [InlineData("/AddressRates?addr=4415%2031st%20Ave%20W&city=Seattle&zip=98199")]
-    [InlineData("/AddressRates?addr=6500%20Linderson%20Way&city=Olympia&zip=98501")]
-    [InlineData("/AddressRates?addr=18404%20Dr%20Joe%20Rd&city=&zip=98257")]
-    [InlineData("/AddressRates?addr=123%20DefinitelyNotARealStreet&city=NoWhere&zip=00000")]
-    public async Task AddressRates_MatchesGetTaxRateForSameInput(string addressPath)
-    {
-        var addressResponse = await _client.GetAsync(addressPath);
-        var addressBody = await addressResponse.Content.ReadAsStringAsync();
-
-        var queryIndex = addressPath.IndexOf('?');
-        var query = queryIndex >= 0 ? addressPath.Substring(queryIndex) : string.Empty;
-        var getTaxRateResponse = await _client.GetAsync($"/GetTaxRate{query}");
-        var getTaxRateBody = await getTaxRateResponse.Content.ReadAsStringAsync();
-
-        Assert.Equal(getTaxRateResponse.StatusCode, addressResponse.StatusCode);
-
-        if (addressResponse.StatusCode == System.Net.HttpStatusCode.OK)
-        {
-            var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            var addressRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(addressBody, options);
-            var taxRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(getTaxRateBody, options);
-            Assert.Equal(taxRate.LocationCode, addressRate.LocationCode);
-            Assert.Equal(taxRate.Rate, addressRate.Rate);
-        }
-    }
-
-    [Theory]
-    [InlineData("4415", "31st Ave W", "98199", "")]
-    [InlineData("6500", "Linderson Way", "98501", "6561")]
-    [InlineData("18404", "Dr Joe Rd", "98257", "")]
-    public async Task PreciseRate_MatchesGetTaxRateForSameAddress(string houseNumber, string streetName, string zip, string plus4)
-    {
-        var preciseResponse = await _client.GetAsync(
-            $"/PreciseRate?houseNumber={Uri.EscapeDataString(houseNumber)}&streetName={Uri.EscapeDataString(streetName)}&shortZipCode={zip}&zipPlus4={plus4}");
-        var preciseBody = await preciseResponse.Content.ReadAsStringAsync();
-
-        var getTaxRateResponse = await _client.GetAsync(
-            $"/GetTaxRate?addr={Uri.EscapeDataString($"{houseNumber} {streetName}")}&city=&zip={zip}");
-        var getTaxRateBody = await getTaxRateResponse.Content.ReadAsStringAsync();
-
-        Assert.Equal(getTaxRateResponse.StatusCode, preciseResponse.StatusCode);
-
-        if (preciseResponse.StatusCode == System.Net.HttpStatusCode.OK)
-        {
-            var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-            var preciseRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(preciseBody, options);
-            var taxRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(getTaxRateBody, options);
-            Assert.Equal(taxRate.LocationCode, preciseRate.LocationCode);
-            Assert.Equal(taxRate.Rate, preciseRate.Rate);
-        }
-    }
-
-    [Theory]
     [InlineData("18404 Doctor Joe Road", "98257", "18404 Dr Joe Rd")]
     [InlineData("4415 31st Avenue West", "98199", "4415 31st Ave W")]
     [InlineData("6500 Linderson Way", "98501", "6500 Linderson Way")]

@@ -38,14 +38,13 @@ public class StartupRouteTests
     }
 
     [Theory]
-    [InlineData("/AddressRates", HttpStatusCode.BadRequest)]
-    [InlineData("/PreciseRate?houseNumber=123&streetName=Main&shortZipCode=98101&zipPlus4=", HttpStatusCode.BadRequest)]
-    [InlineData("/PreciseRate?houseNumber=123&streetName=Main&shortZipCode=98501&zipPlus4=", HttpStatusCode.BadRequest)]
     [InlineData("/scalar/v1", HttpStatusCode.OK)]
     [InlineData("/openapi/v1.json", HttpStatusCode.OK)]
     [InlineData("/.well-known/api-catalog", HttpStatusCode.OK)]
     [InlineData("/mcp", HttpStatusCode.MethodNotAllowed)]
     [InlineData("/llms.txt", HttpStatusCode.OK)]
+    [InlineData("/AddressRates", HttpStatusCode.NotFound)]
+    [InlineData("/PreciseRate?houseNumber=6500&streetName=Linderson%20Way&shortZipCode=98501&zipPlus4=6561", HttpStatusCode.NotFound)]
     [InlineData("/metrics", HttpStatusCode.OK)]
     [InlineData("/missing-route", HttpStatusCode.NotFound)]
     public async Task Startup_RouteMatrix_PreservesSupportedRoutes(string path, HttpStatusCode expectedStatus)
@@ -96,20 +95,6 @@ public class StartupRouteTests
         Assert.Contains("salestax_lookup_total", body);
         Assert.Contains("salestax_lookup_failure_total", body);
         Assert.Contains("text/plain", response.Content.Headers.ContentType?.MediaType);
-    }
-
-    [Fact]
-    public async Task PreciseRate_RejectsInvalidZipPlus4()
-    {
-        await using var factory = CreateFactory(true);
-        using var client = factory.CreateClient();
-
-        var response = await client.GetAsync(
-            "/PreciseRate?houseNumber=6500&streetName=Linderson%20Way&shortZipCode=98501&zipPlus4=abc");
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.Contains("zipPlus4", body);
     }
 
     [Fact]
@@ -239,7 +224,7 @@ public class StartupRouteTests
                 var readmeBody = File.ReadAllText(readme);
                 var examplesBody = File.ReadAllText(examples);
 
-                Assert.Contains("Agent discovery:", readmeBody);
+                Assert.Contains("## Agent and API discovery", readmeBody);
                 Assert.Contains("actions/workflows/dotnet.yml/badge.svg", readmeBody);
                 Assert.Contains("## Address-to-tax-rate lookup", examplesBody);
                 Assert.Contains("## Batch lookup", examplesBody);

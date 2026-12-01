@@ -11,7 +11,7 @@
 
 ## Lookup flow
 
-- `/GetTaxRate` and `/AddressRates` read from the active immutable snapshot.
+- `/GetTaxRate` reads from the active immutable snapshot.
 - Legacy 5/9/10-digit ZIP paths preserve the DOR-compatible response format.
 - External geocoding and LOCODE calls are isolated behind `Endpoints.GISLookupAsync`.
 

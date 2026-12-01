@@ -108,8 +108,6 @@ const taxRate = await response.json();
 ```
 
 - /AddressRates.aspx: deprecated compatibility endpoint; use /GetTaxRate for new integrations.
-- /AddressRates: deprecated compatibility endpoint; use /GetTaxRate.
-- /PreciseRate: deprecated compatibility endpoint; use /GetTaxRate.
 
 ## Error contracts
 

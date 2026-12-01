@@ -33,7 +33,7 @@ ASP.NET Core environment variables use double underscores for nested settings:
 | Variable | Default | Purpose |
 |---|---|---|
 | `ASPNETCORE_URLS` | `http://0.0.0.0:5000` | Kestrel listener |
-| `EnableLegacy` | `true` | Enables legacy AddressRates routes |
+| `EnableLegacy` | `true` | Enables the legacy `/AddressRates.aspx` route |
 | `ConnectionStrings__BaseDataUrl` | Washington State DOR data directory | Source for ZIP archives |
 | `ConnectionStrings__GeocodingServiceBaseURL` | Washington State geocoder | Address geocoding service |
 | `ConnectionStrings__LOCODELookupBaseURL` | Washington State LOCODE service | Coordinate-to-LOCODE lookup |
