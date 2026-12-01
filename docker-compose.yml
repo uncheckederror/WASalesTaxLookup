@@ -18,6 +18,8 @@ services:
       Ingest__StartupRetryAttempts: "${StartupRetryAttempts:-3}"
       Ingest__RecoveryRetryAttempts: "${RecoveryRetryAttempts:-3}"
       Ingest__RetryIntervalMinutes: "${RetryIntervalMinutes:-5}"
+      Ingest__RetentionArchiveCount: "${RetentionArchiveCount:-6}"
+      Ingest__RetentionMaxBytes: "${RetentionMaxBytes:-2147483648}"
     volumes:
       - salestax-cache:/app/cache
     restart: unless-stopped

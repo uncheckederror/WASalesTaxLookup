@@ -43,6 +43,8 @@ ASP.NET Core environment variables use double underscores for nested settings:
 | `Ingest__StartupRetryAttempts` | `3` | Bounded startup ingestion retry attempts |
 | `Ingest__RecoveryRetryAttempts` | `3` | Bounded quarterly reload retry attempts |
 | `Ingest__RetryIntervalMinutes` | `5` | Delay between bounded ingestion retries |
+| `Ingest__RetentionArchiveCount` | `6` | Maximum cached archives retained |
+| `Ingest__RetentionMaxBytes` | `2147483648` | Maximum cache size in bytes |
 
 Environment variables override `appsettings.json` values.
 

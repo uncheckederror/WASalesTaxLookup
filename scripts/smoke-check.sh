@@ -9,7 +9,25 @@ printf '%s' "$LIVE" | grep -q '"status":"live"' || {
     exit 1
 }
 
-curl -fsS --max-time 30 "$BASE_URL/health/ready" >/dev/null
+READY="$(curl -fsS --max-time 30 "$BASE_URL/health/ready")"
+printf '%s' "$READY" | grep -q '"status":"ready"' || {
+    echo "Readiness response is missing ready status."
+    exit 1
+}
+printf '%s' "$READY" | grep -q '"effectivePeriod"' || {
+    echo "Readiness response is missing effectivePeriod."
+    exit 1
+}
+printf '%s' "$READY" | grep -q '"lastSuccessfulIngestUtc"' || {
+    echo "Readiness response is missing lastSuccessfulIngestUtc."
+    exit 1
+}
+
 curl -fsS --max-time 30 "$BASE_URL/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501" >/dev/null
+LEGACY="$(curl -fsS --max-time 30 "$BASE_URL/AddressRates.aspx?output=xml&addr=6500%20Linderson%20way&city=&zip=98501")"
+printf '%s' "$LEGACY" | grep -q 'loccode="' || {
+    echo "Legacy lookup response is missing loccode."
+    exit 1
+}
 
 echo "SalesTax smoke check passed."

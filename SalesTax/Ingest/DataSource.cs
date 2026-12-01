@@ -35,6 +35,36 @@ namespace SalesTax.Ingest
             return uri.GetLeftPart(UriPartial.Path);
         }
 
+        private static Dictionary<string, string> GetArchiveChecksums(
+            string? cacheDirectory,
+            IEnumerable<string?> sourceUrls)
+        {
+            var checksums = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(cacheDirectory))
+            {
+                return checksums;
+            }
+            foreach (var sourceUrl in sourceUrls.Where(url => !string.IsNullOrWhiteSpace(url)))
+            {
+                var checksum = DataSource.ComputeCacheChecksum(cacheDirectory, sourceUrl!);
+                if (checksum is not null)
+                {
+                    checksums[sourceUrl!] = checksum;
+                }
+            }
+            return checksums;
+        }
+
+        private static long GetRetainedCacheBytes(string? cacheDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(cacheDirectory) || !Directory.Exists(cacheDirectory))
+            {
+                return 0;
+            }
+            return Directory.GetFiles(cacheDirectory)
+                .Sum(path => new FileInfo(path).Length);
+        }
+
         public async Task<TaxDataSnapshot?> LoadAsync(
             AppSettings settings,
             int maxAttempts = 1,
@@ -91,13 +121,18 @@ namespace SalesTax.Ingest
                 }
                 var period = Period.CurrentPeriod();
                 var now = DateTimeOffset.UtcNow;
+                var archiveChecksums = GetArchiveChecksums(
+                    cacheDirectory,
+                    [ratesUrl]);
                 var metadata = new TaxSnapshotMetadata(
                     period.PeriodLit,
                     period.PeriodLit,
                     SanitizeSourceUrl(ratesUrl),
                     null,
                     null,
-                    now);
+                    now,
+                    archiveChecksums,
+                    GetRetainedCacheBytes(cacheDirectory));
 
                 if (!settings.EnableLegacy)
                 {
@@ -145,7 +180,11 @@ namespace SalesTax.Ingest
                 {
                     ZipCodesSourceUrl = SanitizeSourceUrl(zipsUrl),
                     AddressRangesSourceUrl = SanitizeSourceUrl(addressesUrl),
-                    LastSuccessfulIngestUtc = DateTimeOffset.UtcNow
+                    LastSuccessfulIngestUtc = DateTimeOffset.UtcNow,
+                    ArchiveChecksums = GetArchiveChecksums(
+                        cacheDirectory,
+                        [ratesUrl, zipsUrl, addressesUrl]),
+                    RetainedCacheBytes = GetRetainedCacheBytes(cacheDirectory)
                 };
 
                 return new TaxDataSnapshot(rates, zips, addresses, true, metadata);
@@ -206,6 +245,62 @@ namespace SalesTax.Ingest
 
     public class DataSource
     {
+        private static void ApplyCacheRetention(string cacheDirectory)
+        {
+            const int retentionArchiveCount = 6;
+            const long retentionMaxBytes = 2L * 1024 * 1024 * 1024;
+
+            var files = Directory.Exists(cacheDirectory)
+                ? Directory.GetFiles(cacheDirectory)
+                    .Where(path => !path.Contains(".downloads", StringComparison.OrdinalIgnoreCase))
+                    .Select(path => new FileInfo(path))
+                    .Where(info => info.Extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(info => info.LastWriteTimeUtc)
+                    .ToArray()
+                : [];
+
+            foreach (var file in files.Skip(retentionArchiveCount))
+            {
+                file.Delete();
+            }
+
+            long retainedBytes = 0;
+            foreach (var file in files)
+            {
+                if (!file.Exists)
+                {
+                    continue;
+                }
+                retainedBytes += file.Length;
+                if (retainedBytes > retentionMaxBytes)
+                {
+                    file.Delete();
+                }
+            }
+        }
+
+        public static string? ComputeCacheChecksum(string? cacheDirectory, string url)
+        {
+            if (string.IsNullOrWhiteSpace(cacheDirectory) ||
+                !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                return null;
+            }
+            var fileName = Path.GetFileName(uri.AbsolutePath);
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return null;
+            }
+            var path = Path.Combine(cacheDirectory, fileName);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+            using var stream = File.OpenRead(path);
+            var hash = System.Security.Cryptography.SHA256.HashData(stream);
+            return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
         private static async Task<string?> TryCacheOrDownloadAsync(
             string url,
             string? cacheDirectory,
@@ -240,7 +335,21 @@ namespace SalesTax.Ingest
 
             try
             {
-                return await url.DownloadFileAsync(cacheDirectory);
+                var tempDirectory = Path.Combine(cacheDirectory, ".downloads");
+                Directory.CreateDirectory(tempDirectory);
+                var downloaded = await url.DownloadFileAsync(tempDirectory);
+                var finalTemp = cachePath + ".tmp";
+                File.Copy(downloaded, finalTemp, overwrite: true);
+                File.Move(finalTemp, cachePath, overwrite: true);
+                try
+                {
+                    Directory.Delete(tempDirectory, recursive: true);
+                }
+                catch
+                {
+                }
+                ApplyCacheRetention(cacheDirectory);
+                return cachePath;
             }
             catch
             {

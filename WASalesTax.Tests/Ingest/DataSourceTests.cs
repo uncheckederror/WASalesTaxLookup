@@ -673,6 +673,29 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public void ComputeCacheChecksum_ReturnsSha256ForCachedArchive()
+        {
+            var tempDirectory = Path.Combine(Path.GetTempPath(), "salestax-checksum-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                var cacheArchive = Path.Combine(tempDirectory, "rates.zip");
+                File.WriteAllBytes(cacheArchive, Encoding.UTF8.GetBytes("archive"));
+
+                var checksum = DataSource.ComputeCacheChecksum(
+                    tempDirectory,
+                    "https://example.test/rates.zip");
+
+                Assert.NotNull(checksum);
+                Assert.Equal(64, checksum!.Length);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+
+        [Fact]
         public async Task TryIngestShortZipCodesAsync_DirectoryEntryOnly_ReturnsEmptySet()
         {
             using var ms = new MemoryStream();

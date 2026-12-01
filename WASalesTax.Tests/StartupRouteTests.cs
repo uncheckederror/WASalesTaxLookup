@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SalesTax.Models;
 using Xunit;
 
 namespace WASalesTax.Tests;
@@ -93,6 +94,8 @@ public class StartupRouteTests
         Assert.Contains("\"status\":\"ready\"", statusBody);
         Assert.Contains("effectivePeriod", statusBody);
         Assert.Contains("lastSuccessfulIngestUtc", statusBody);
+        Assert.Contains("archiveChecksums", statusBody);
+        Assert.Contains("retainedCacheBytes", statusBody);
     }
 
     [Fact]
@@ -121,6 +124,36 @@ public class StartupRouteTests
             .Build();
 
         Assert.Null(StartupDefaults.ResolveFallbackUrl(configured));
+    }
+
+    [Fact]
+    public void StartupDefaults_RejectsInvalidConfiguration()
+    {
+        var invalidRefresh = new AppSettings();
+        invalidRefresh.Ingest.RefreshIntervalHours = 0;
+        Assert.False(StartupDefaults.ValidateConfiguration(
+            new ConfigurationBuilder().Build(),
+            invalidRefresh,
+            out _));
+
+        var unsafeUrl = new AppSettings();
+        unsafeUrl.ConnectionStrings.BaseDataUrl = "ftp://example.test/archive";
+        Assert.False(StartupDefaults.ValidateConfiguration(
+            new ConfigurationBuilder().Build(),
+            unsafeUrl,
+            out _));
+
+        var conflicting = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["urls"] = "http://127.0.0.1:5000",
+                ["ASPNETCORE_URLS"] = "http://127.0.0.1:5001"
+            })
+            .Build();
+        Assert.False(StartupDefaults.ValidateConfiguration(
+            conflicting,
+            new AppSettings(),
+            out _));
     }
 
     [Fact]

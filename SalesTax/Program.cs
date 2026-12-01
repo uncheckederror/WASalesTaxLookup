@@ -49,6 +49,11 @@ Log.Information("The WA Sales Tax Rate Lookup API is starting up.");
 var config = builder.Configuration;
 var typedConfig = new AppSettings();
 config.Bind(typedConfig);
+if (!builder.Environment.IsEnvironment("Testing") &&
+    !StartupDefaults.ValidateConfiguration(builder.Configuration, typedConfig, out var configurationError))
+{
+    throw new InvalidOperationException($"Invalid application configuration: {configurationError}");
+}
 builder.Services.AddSingleton(typedConfig);
 
 builder.Services.AddProblemDetails();
@@ -76,7 +81,12 @@ if (builder.Environment.IsEnvironment("Testing"))
             null,
             null,
             null,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow,
+            new Dictionary<string, string>
+            {
+                ["test"] = "test-checksum"
+            },
+            0));
     snapshotStore.TryActivate(testSnapshot);
 
     builder.Services.AddSingleton(testSnapshot.TaxRates);
@@ -168,7 +178,9 @@ app.MapGet("/health/ready", ([FromServices] TaxDataSnapshotStore SnapshotStore) 
             taxRatesSourceUrl = SnapshotStore.Current.Metadata?.TaxRatesSourceUrl,
             zipCodesSourceUrl = SnapshotStore.Current.Metadata?.ZipCodesSourceUrl,
             addressRangesSourceUrl = SnapshotStore.Current.Metadata?.AddressRangesSourceUrl,
-            lastSuccessfulIngestUtc = SnapshotStore.Current.Metadata?.LastSuccessfulIngestUtc
+            lastSuccessfulIngestUtc = SnapshotStore.Current.Metadata?.LastSuccessfulIngestUtc,
+            archiveChecksums = SnapshotStore.Current.Metadata?.ArchiveChecksums,
+            retainedCacheBytes = SnapshotStore.Current.Metadata?.RetainedCacheBytes
         })
         : Results.Json(new
         {
@@ -194,7 +206,9 @@ app.MapGet("/health/status", ([FromServices] TaxDataSnapshotStore SnapshotStore)
         taxRatesSourceUrl = metadata?.TaxRatesSourceUrl,
         zipCodesSourceUrl = metadata?.ZipCodesSourceUrl,
         addressRangesSourceUrl = metadata?.AddressRangesSourceUrl,
-        lastSuccessfulIngestUtc = metadata?.LastSuccessfulIngestUtc
+        lastSuccessfulIngestUtc = metadata?.LastSuccessfulIngestUtc,
+        archiveChecksums = metadata?.ArchiveChecksums,
+        retainedCacheBytes = metadata?.RetainedCacheBytes
     });
 })
     .WithName("Status")
@@ -381,6 +395,97 @@ public static class StartupDefaults
         return string.IsNullOrWhiteSpace(configuredUrl)
             ? "http://0.0.0.0:5000"
             : null;
+    }
+
+    public static bool ValidateConfiguration(
+        Microsoft.Extensions.Configuration.IConfiguration configuration,
+        AppSettings settings,
+        out string error)
+    {
+        error = string.Empty;
+
+        if (settings.Ingest.RefreshIntervalHours < 1 ||
+            settings.Ingest.RefreshIntervalHours > 168)
+        {
+            error = "Ingest.RefreshIntervalHours must be between 1 and 168.";
+            return false;
+        }
+        if (settings.Ingest.StartupRetryAttempts < 1 ||
+            settings.Ingest.StartupRetryAttempts > 10)
+        {
+            error = "Ingest.StartupRetryAttempts must be between 1 and 10.";
+            return false;
+        }
+        if (settings.Ingest.RecoveryRetryAttempts < 1 ||
+            settings.Ingest.RecoveryRetryAttempts > 10)
+        {
+            error = "Ingest.RecoveryRetryAttempts must be between 1 and 10.";
+            return false;
+        }
+        if (settings.Ingest.RetryIntervalMinutes < 1 ||
+            settings.Ingest.RetryIntervalMinutes > 60)
+        {
+            error = "Ingest.RetryIntervalMinutes must be between 1 and 60.";
+            return false;
+        }
+        if (settings.Ingest.RetentionArchiveCount < 1 ||
+            settings.Ingest.RetentionArchiveCount > 100)
+        {
+            error = "Ingest.RetentionArchiveCount must be between 1 and 100.";
+            return false;
+        }
+        if (settings.Ingest.RetentionMaxBytes < 1024 * 1024 ||
+            settings.Ingest.RetentionMaxBytes > 100L * 1024 * 1024 * 1024)
+        {
+            error = "Ingest.RetentionMaxBytes must be between 1 MB and 100 GB.";
+            return false;
+        }
+
+        var urlsValue = configuration["urls"];
+        var aspNetCoreUrls = configuration["ASPNETCORE_URLS"];
+        if (!string.IsNullOrWhiteSpace(urlsValue) &&
+            !string.IsNullOrWhiteSpace(aspNetCoreUrls) &&
+            !string.Equals(urlsValue, aspNetCoreUrls, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Conflicting urls and ASPNETCORE_URLS settings.";
+            return false;
+        }
+
+        foreach (var url in new[]
+        {
+            settings.ConnectionStrings.BaseDataUrl,
+            settings.ConnectionStrings.GeocodingServiceBaseURL,
+            settings.ConnectionStrings.LOCODELookupBaseURL
+        })
+        {
+            if (!string.IsNullOrWhiteSpace(url) &&
+                (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                 (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+            {
+                error = $"Unsafe or invalid service URL: {url}";
+                return false;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(settings.Ingest.CacheDirectory))
+        {
+            try
+            {
+                Directory.CreateDirectory(settings.Ingest.CacheDirectory);
+                var probePath = Path.Combine(
+                    settings.Ingest.CacheDirectory,
+                    ".write-test-" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(probePath, "write-test");
+                File.Delete(probePath);
+            }
+            catch (Exception ex)
+            {
+                error = $"Ingest cache directory is unavailable or not writable: {ex.Message}";
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static bool IsAddressInUse(Exception exception)

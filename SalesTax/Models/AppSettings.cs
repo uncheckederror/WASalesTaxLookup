@@ -24,5 +24,7 @@
         public int StartupRetryAttempts { get; set; } = 3;
         public int RecoveryRetryAttempts { get; set; } = 3;
         public int RetryIntervalMinutes { get; set; } = 5;
+        public int RetentionArchiveCount { get; set; } = 6;
+        public long RetentionMaxBytes { get; set; } = 2L * 1024 * 1024 * 1024;
     }
 }
