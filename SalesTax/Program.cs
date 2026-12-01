@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.HttpOverrides;
 
 using SalesTax.Ingest;
+using SalesTax.Mcp;
 using SalesTax.Models;
 using SalesTax.Parsing;
 
@@ -12,6 +13,9 @@ using Scalar.AspNetCore;
 
 using Serilog;
 using Serilog.Events;
+
+using ModelContextProtocol.Server;
+using Microsoft.Extensions.DependencyInjection;
 
 using System.Collections.Frozen;
 using System.ComponentModel;
@@ -241,6 +245,23 @@ builder.Services.AddOpenApi(options =>
 
 builder.Services.AddHttpContextAccessor();
 
+builder.Services.AddMcpServer(options =>
+{
+    options.ServerInfo = new()
+    {
+        Name = "wa-sales-tax-mcp",
+        Version = "1.0.0",
+        Title = "WA Sales Tax Lookup MCP"
+    };
+    options.ServerInstructions =
+        "Public, read-only MCP tools for Washington State sales tax address lookup. " +
+        "No authentication or API key is required. No application-level rate limit is currently enforced. " +
+        "Check get_health_status or /health/ready before lookup tools. " +
+        "Use lookup_tax_rate for new integrations; lookup_legacy_address_rates is deprecated compatibility.";
+})
+.WithHttpTransport()
+.WithTools<SalesTaxMcpTools>();
+
 // Cache the OpenAPI document per https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-9.0&tabs=visual-studio
 var app = builder.Build();
 
@@ -266,6 +287,7 @@ app.MapScalarApiReference(options =>
     options.WithTitle("WA Sales Tax Rate Lookup API");
     options.WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
 });
+app.MapMcp("/mcp");
 
 app.MapGet("/.well-known/api-catalog",
     ([FromServices] TaxDataSnapshotStore snapshotStore) =>
@@ -282,6 +304,20 @@ app.MapGet("/.well-known/api-catalog",
                 url = "/openapi/v1.json",
                 specification = "OpenAPI",
                 version = "3.1"
+            },
+            mcp = new
+            {
+                url = "/mcp",
+                transport = "streamable-http",
+                authentication = "none",
+                rateLimit = "none",
+                tools = new[]
+                {
+                    "lookup_tax_rate",
+                    "lookup_legacy_address_rates",
+                    "get_health_status",
+                    "get_snapshot_metadata"
+                }
             },
             documentation = new
             {

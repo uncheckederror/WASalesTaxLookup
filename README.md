@@ -14,6 +14,17 @@ This is a .NET 10 Web API app that exposes a REST API with friendly Scalar docum
 
 Alternatively the /GetTaxRate endpoint will respond with a simplifed JSON payload containing the tax rate you need to complete your checkout process.
 
+## MCP tool integration
+
+The public Streamable HTTP MCP server is available at `/mcp`. It requires no API key or user authentication and exposes these read-only tools:
+
+* `lookup_tax_rate`: look up a Washington sales tax rate; `addr` is required, `city` and `zip` are optional but at least a ZIP or city should be supplied.
+* `lookup_legacy_address_rates`: call deprecated `/AddressRates.aspx` compatibility behavior; set `output` to `xml` or `text` and use `lookup_tax_rate` for new integrations.
+* `get_health_status`: report liveness and snapshot readiness.
+* `get_snapshot_metadata`: report effective period, source URLs, freshness, checksums, and cache retention.
+
+Tool calls return structured JSON and set `isError`/`is_error` on validation, readiness, or upstream failures without exposing raw exception details. Machine-readable discovery is available at `/.well-known/api-catalog` and `/openapi/v1.json`.
+
 The data required to perform the sale tax rate lookups is downloaded from the [DOR's data download page](https://dor.wa.gov/taxes-rates/sales-and-use-tax-rates/downloadable-database) when you start the application up. Every time you start the app it re-ingests all the data for the current quarter from the state, which takes a few seconds. Ideally you would redeploy the app once per quarter, on the first of the month, as that's when the new sales tax rates take effect.
 For Docker, Linux systemd, Windows service, reverse proxy, and cached archive deployment details, see [SELF_HOSTING.md](docs/SELF_HOSTING.md).
 

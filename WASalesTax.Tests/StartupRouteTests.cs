@@ -44,6 +44,7 @@ public class StartupRouteTests
     [InlineData("/scalar/v1", HttpStatusCode.OK)]
     [InlineData("/openapi/v1.json", HttpStatusCode.OK)]
     [InlineData("/.well-known/api-catalog", HttpStatusCode.OK)]
+    [InlineData("/mcp", HttpStatusCode.MethodNotAllowed)]
     [InlineData("/missing-route", HttpStatusCode.NotFound)]
     public async Task Startup_RouteMatrix_PreservesSupportedRoutes(string path, HttpStatusCode expectedStatus)
     {
