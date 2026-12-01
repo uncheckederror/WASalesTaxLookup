@@ -286,8 +286,31 @@ app.MapScalarApiReference(options =>
 {
     options.WithTitle("WA Sales Tax Rate Lookup API");
     options.WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
+    options.WithOperationTitleSource(OperationTitleSource.Summary);
+    options.WithJsonDocumentDownload();
+    options.WithClassicLayout();
 });
 app.MapMcp("/mcp");
+
+app.MapGet("/llms.txt", () =>
+{
+    var llmsPath = Path.Combine(AppContext.BaseDirectory, "llms.txt");
+    if (!File.Exists(llmsPath))
+    {
+        llmsPath = Path.Combine(builder.Environment.ContentRootPath, "..", "llms.txt");
+    }
+    if (!File.Exists(llmsPath))
+    {
+        llmsPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "llms.txt"));
+    }
+    return File.Exists(llmsPath)
+        ? Results.Text(File.ReadAllText(llmsPath), "text/plain; charset=utf-8")
+        : Results.NotFound();
+})
+    .WithName("AgentInstructions")
+    .WithTags("Documentation")
+    .WithSummary("Agent-oriented service and lookup instructions")
+    .ExcludeFromDescription();
 
 app.MapGet("/.well-known/api-catalog",
     ([FromServices] TaxDataSnapshotStore snapshotStore) =>
@@ -304,6 +327,21 @@ app.MapGet("/.well-known/api-catalog",
                 url = "/openapi/v1.json",
                 specification = "OpenAPI",
                 version = "3.1"
+            },
+            service = new
+            {
+                baseUrl = "/",
+                agentInstructions = "/llms.txt",
+                supportedFormats = new[]
+                {
+                    "application/json",
+                    "text/xml",
+                    "text/html"
+                },
+                updateCadence = "quarterly",
+                refreshPolicy = "Startup and bounded periodic snapshot refresh; preserve the last valid snapshot on reload failure.",
+                authentication = "none",
+                rateLimiting = "not-enforced"
             },
             mcp = new
             {

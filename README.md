@@ -1,6 +1,11 @@
 # WASalesTaxLookup
 A re-implementation of the WA DOR's WA Sale Tax Rate Lookup URL interface project.
 
+[![.NET](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml/badge.svg)](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml)
+[![License](https://img.shields.io/github/license/uncheckederror/WASalesTaxLookup)](LICENSE)
+
+**Agent discovery:** [API catalog](https://wataxlookup.acceleratenetworks.com/.well-known/api-catalog) · [OpenAPI](https://wataxlookup.acceleratenetworks.com/openapi/v1.json) · [Scalar docs](https://wataxlookup.acceleratenetworks.com/scalar/v1) · [MCP](https://wataxlookup.acceleratenetworks.com/mcp) · [LLM instructions](https://wataxlookup.acceleratenetworks.com/llms.txt) · [Agent examples](docs/AGENT_EXAMPLES.md)
+
 # Why we built this
 Getting the correct sale tax rate for ecommerce transactions in Washington State can be tricky because tax rates vary by municipality. Making this process as simple, fast, and reliable as possible is a good way to support a high-quality checkout experience.
 

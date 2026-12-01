@@ -365,5 +365,6 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 *.txt
+!/llms.txt
 /WASaleTax/washingtonstate.db-wal
 /WASaleTax/washingtonstate.db-shm

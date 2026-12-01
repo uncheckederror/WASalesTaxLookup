@@ -45,6 +45,7 @@ public class StartupRouteTests
     [InlineData("/openapi/v1.json", HttpStatusCode.OK)]
     [InlineData("/.well-known/api-catalog", HttpStatusCode.OK)]
     [InlineData("/mcp", HttpStatusCode.MethodNotAllowed)]
+    [InlineData("/llms.txt", HttpStatusCode.OK)]
     [InlineData("/missing-route", HttpStatusCode.NotFound)]
     public async Task Startup_RouteMatrix_PreservesSupportedRoutes(string path, HttpStatusCode expectedStatus)
     {
@@ -117,6 +118,10 @@ public class StartupRouteTests
         Assert.Equal("/openapi/v1.json", root.GetProperty("openapi").GetProperty("url").GetString());
         Assert.False(root.GetProperty("authentication").GetProperty("required").GetBoolean());
         Assert.False(root.GetProperty("rateLimit").GetProperty("enforced").GetBoolean());
+        Assert.Equal("/", root.GetProperty("service").GetProperty("baseUrl").GetString());
+        Assert.Equal("/llms.txt", root.GetProperty("service").GetProperty("agentInstructions").GetString());
+        Assert.Equal("quarterly", root.GetProperty("service").GetProperty("updateCadence").GetString());
+        Assert.True(root.GetProperty("service").GetProperty("supportedFormats").GetArrayLength() >= 3);
         Assert.True(root.TryGetProperty("dataFreshness", out _));
         Assert.True(root.TryGetProperty("health", out _));
 
@@ -156,6 +161,56 @@ public class StartupRouteTests
         Assert.True(root.GetProperty("info").TryGetProperty("x-rate-limit", out _));
         Assert.True(root.GetProperty("info").TryGetProperty("x-data-freshness", out _));
         Assert.True(root.GetProperty("paths").TryGetProperty("/GetTaxRate", out _));
+    }
+
+    [Fact]
+    public async Task LlmsText_AdvertisesAgentLookupBehavior()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/llms.txt");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("## Batch lookup", body);
+        Assert.Contains("## Malformed input", body);
+        Assert.Contains("Geocoding fallback", body);
+        Assert.Contains("HTTP 503", body);
+        Assert.Contains("quarterly", body);
+        Assert.Contains("/AddressRates.aspx", body);
+    }
+
+    [Fact]
+    public void AgentDocumentation_ContainsBadgesLinksAndExamples()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            var root = directory;
+            var readme = Path.Combine(root.FullName, "README.md");
+            var examples = Path.Combine(root.FullName, "docs", "AGENT_EXAMPLES.md");
+            if (File.Exists(readme) && File.Exists(examples))
+            {
+                var readmeBody = File.ReadAllText(readme);
+                var examplesBody = File.ReadAllText(examples);
+
+                Assert.Contains("Agent discovery:", readmeBody);
+                Assert.Contains("actions/workflows/dotnet.yml/badge.svg", readmeBody);
+                Assert.Contains("## Address-to-tax-rate lookup", examplesBody);
+                Assert.Contains("## Batch lookup", examplesBody);
+                Assert.Contains("## Malformed input", examplesBody);
+                Assert.Contains("## Geocoding fallback", examplesBody);
+                Assert.Contains("## Service not ready", examplesBody);
+                Assert.Contains("## Quarterly refresh", examplesBody);
+                return;
+            }
+
+            directory = directory.Parent;
+        }
+
+        Assert.Fail("README.md or docs/AGENT_EXAMPLES.md not found.");
     }
 
     [Fact]
