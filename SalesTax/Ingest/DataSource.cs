@@ -1,4 +1,4 @@
-﻿using Flurl.Http;
+using Flurl.Http;
 
 using nietras.SeparatedValues;
 
@@ -380,23 +380,23 @@ namespace SalesTax.Ingest
             }
         }
 
-            private static void DeleteExistingDownload(string url)
+        private static void DeleteExistingDownload(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             {
-                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-                {
-                    return;
-                }
-                var fileName = Path.GetFileName(uri.AbsolutePath);
-                if (string.IsNullOrWhiteSpace(fileName))
-                {
-                    return;
-                }
-                var path = Path.Combine(AppContext.BaseDirectory, fileName);
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
+                return;
             }
+            var fileName = Path.GetFileName(uri.AbsolutePath);
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return;
+            }
+            var path = Path.Combine(AppContext.BaseDirectory, fileName);
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
 
         private static void ExtractArchiveSafely(string archivePath, string destinationDirectory)
         {
@@ -879,7 +879,7 @@ namespace SalesTax.Ingest
                 {
                     var entry = archive.Entries.FirstOrDefault();
                     if (entry is null ||
-                        entry.FullName.EndsWith("/", StringComparison.Ordinal) ||
+                        entry.FullName.EndsWith('/') ||
                         entry.Length == 0 ||
                         !IsSafeArchiveEntryName(entry.FullName))
                     {

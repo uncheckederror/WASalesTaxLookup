@@ -18,6 +18,8 @@ jobs:
         dotnet-version: 10.0.x
     - name: Restore dependencies
       run: dotnet restore
+    - name: Format check
+      run: dotnet format WASalesTax.sln --no-restore --verify-no-changes
     - name: Build
       run: dotnet build --no-restore
     - name: Deterministic tests

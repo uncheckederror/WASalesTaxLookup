@@ -199,7 +199,7 @@ public class ParsingTests
     public void StringExtensions_StringAndBuilderHelpers_Work()
     {
         Assert.EndsWith("IN", "MAIN");
-        Assert.False("MAIN".EndsWith("M"));
+        Assert.False("MAIN".EndsWith('M'));
         Assert.Equal("MAIN-", "MAIN".EnsureTrailingChar('-'));
         Assert.Equal("MAIN", "MAIN".EnsureTrailingChar('N'));
 

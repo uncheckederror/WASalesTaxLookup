@@ -1,4 +1,4 @@
-﻿namespace SalesTax.Models
+namespace SalesTax.Models
 {
     public readonly record struct AddressGeocodeResponse(Spatialreference spatialReference, Candidate[] candidates);
     public readonly record struct Spatialreference(int wkid, int latestWkid);

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.HttpOverrides;
 
 using SalesTax.Ingest;
+using SalesTax.Mcp;
 using SalesTax.Models;
 using SalesTax.Parsing;
 
@@ -13,9 +14,15 @@ using Scalar.AspNetCore;
 using Serilog;
 using Serilog.Events;
 
+using ModelContextProtocol.Server;
+using Microsoft.Extensions.DependencyInjection;
+
 using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Text.RegularExpressions;
+using System.Text.Json.Nodes;
+using System.Text.Json;
+using Microsoft.OpenApi;
 var builder = WebApplication.CreateBuilder(args);
 
 var fallbackUrl = StartupDefaults.ResolveFallbackUrl(builder.Configuration);
@@ -147,7 +154,7 @@ builder.Services.AddOpenApi(options =>
         {
             Title = "WA Sales Tax Lookup API",
             Version = "v1",
-            Description = $"Find the correct sales tax rate to apply to transactions in Washington State based on an address. If the transaction is happening in a physical location query for the tax rate using the street address of that location. If the transaction is happening online, query for the tax rate using the billing address provided by the customer in their order. \nLearn more about WA Sales Tax Rate Lookup URL Interface provided by the Washington State Department of Revenue here: https://dor.wa.gov/wa-sales-tax-rate-lookup-url-interface Review the source code for this project on Github: https://github.com/uncheckederror/WASalesTaxLookup This API responds with the Tax Rates found at {urls.FirstOrDefault()}",
+            Description = $"Find the correct sales tax rate to apply to transactions in Washington State based on an address. Authentication: none; all endpoints are public. Rate limits: none are currently enforced by this application. Freshness: use /health/status or /health/ready for snapshot data freshness. Representative example: /GetTaxRate?addr=6500 Linderson Way&city=Olympia&zip=98501 Learn more about the WA Sales Tax Rate Lookup URL Interface provided by the Washington State Department of Revenue here: https://dor.wa.gov/wa-sales-tax-rate-lookup-url-interface Review the source code for this project on GitHub: https://github.com/uncheckederror/WASalesTaxLookup",
             License = new()
             {
                 Url = new("https://github.com/uncheckederror/WASalesTaxLookup/blob/master/LICENSE"),
@@ -157,6 +164,79 @@ builder.Services.AddOpenApi(options =>
             TermsOfService = new("https://github.com/uncheckederror/WASalesTaxLookup"),
         };
 
+        document.Info.Extensions ??= new Dictionary<string, IOpenApiExtension>();
+        document.Info.Extensions["x-authentication"] = new JsonNodeExtension(JsonSerializer.SerializeToNode(new
+        {
+            required = false,
+            type = "none",
+            description = "Public API; no API key, token, or user authentication is required."
+        })!);
+        document.Info.Extensions["x-rate-limit"] = new JsonNodeExtension(JsonSerializer.SerializeToNode(new
+        {
+            enforced = false,
+            description = "No application-level rate limit is currently enforced.",
+            retryAfter = (string?)null
+        })!);
+        document.Info.Extensions["x-data-freshness"] = new JsonNodeExtension(JsonSerializer.SerializeToNode(new
+        {
+            live = "/health/live",
+            ready = "/health/ready",
+            status = "/health/status"
+        })!);
+
+        if (document.Paths.TryGetValue("/GetTaxRate", out var getTaxRatePath))
+        {
+            if (getTaxRatePath?.Operations is not null
+                && getTaxRatePath.Operations.TryGetValue(System.Net.Http.HttpMethod.Get, out var getTaxRateOperation)
+                && getTaxRateOperation is not null)
+            {
+                foreach (var parameter in getTaxRateOperation.Parameters ?? [])
+                {
+                    if (parameter is OpenApiParameter concreteParameter)
+                    {
+                        concreteParameter.Example = parameter.Name switch
+                        {
+                            "addr" => JsonValue.Create("6500 Linderson Way"),
+                            "city" => JsonValue.Create("Olympia"),
+                            "zip" => JsonValue.Create("98501"),
+                            _ => concreteParameter.Example
+                        };
+                    }
+                }
+            }
+        }
+
+        if (document.Paths.TryGetValue("/AddressRates.aspx", out var legacyAspxPath)
+            && legacyAspxPath is not null)
+        {
+            if (legacyAspxPath.Operations is not null
+                && legacyAspxPath.Operations.TryGetValue(System.Net.Http.HttpMethod.Get, out var legacyAspxOperation)
+                && legacyAspxOperation is not null)
+            {
+                legacyAspxOperation.Deprecated = true;
+            }
+        }
+        if (document.Paths.TryGetValue("/AddressRates", out var legacyAddressPath)
+            && legacyAddressPath is not null)
+        {
+            if (legacyAddressPath.Operations is not null
+                && legacyAddressPath.Operations.TryGetValue(System.Net.Http.HttpMethod.Get, out var legacyAddressOperation)
+                && legacyAddressOperation is not null)
+            {
+                legacyAddressOperation.Deprecated = true;
+            }
+        }
+        if (document.Paths.TryGetValue("/PreciseRate", out var preciseRatePath)
+            && preciseRatePath is not null)
+        {
+            if (preciseRatePath.Operations is not null
+                && preciseRatePath.Operations.TryGetValue(System.Net.Http.HttpMethod.Get, out var preciseRateOperation)
+                && preciseRateOperation is not null)
+            {
+                preciseRateOperation.Deprecated = true;
+            }
+        }
+
         // https://github.com/scalar/scalar/discussions/4468
         document.Servers = [];
         return Task.CompletedTask;
@@ -164,6 +244,23 @@ builder.Services.AddOpenApi(options =>
 });
 
 builder.Services.AddHttpContextAccessor();
+
+builder.Services.AddMcpServer(options =>
+{
+    options.ServerInfo = new()
+    {
+        Name = "wa-sales-tax-mcp",
+        Version = "1.0.0",
+        Title = "WA Sales Tax Lookup MCP"
+    };
+    options.ServerInstructions =
+        "Public, read-only MCP tools for Washington State sales tax address lookup. " +
+        "No authentication or API key is required. No application-level rate limit is currently enforced. " +
+        "Check get_health_status or /health/ready before lookup tools. " +
+        "Use lookup_tax_rate for new integrations; lookup_legacy_address_rates is deprecated compatibility.";
+})
+.WithHttpTransport()
+.WithTools<SalesTaxMcpTools>();
 
 // Cache the OpenAPI document per https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-9.0&tabs=visual-studio
 var app = builder.Build();
@@ -189,7 +286,161 @@ app.MapScalarApiReference(options =>
 {
     options.WithTitle("WA Sales Tax Rate Lookup API");
     options.WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
+    options.WithOperationTitleSource(OperationTitleSource.Summary);
+    options.WithJsonDocumentDownload();
+    options.WithClassicLayout();
 });
+app.MapMcp("/mcp");
+
+app.MapGet("/llms.txt", () =>
+{
+    var llmsPath = Path.Combine(AppContext.BaseDirectory, "llms.txt");
+    if (!File.Exists(llmsPath))
+    {
+        llmsPath = Path.Combine(builder.Environment.ContentRootPath, "..", "llms.txt");
+    }
+    if (!File.Exists(llmsPath))
+    {
+        llmsPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "llms.txt"));
+    }
+    return File.Exists(llmsPath)
+        ? Results.Text(File.ReadAllText(llmsPath), "text/plain; charset=utf-8")
+        : Results.NotFound();
+})
+    .WithName("AgentInstructions")
+    .WithTags("Documentation")
+    .WithSummary("Agent-oriented service and lookup instructions")
+    .ExcludeFromDescription();
+
+app.MapGet("/.well-known/api-catalog",
+    ([FromServices] TaxDataSnapshotStore snapshotStore) =>
+    {
+        var snapshot = snapshotStore.Current;
+        var metadata = snapshot.Metadata;
+        return Results.Ok(new
+        {
+            schemaVersion = "1.0",
+            name = "WA Sales Tax Lookup API",
+            description = "Public machine-readable catalog for Washington State sales tax address lookup.",
+            openapi = new
+            {
+                url = "/openapi/v1.json",
+                specification = "OpenAPI",
+                version = "3.1"
+            },
+            service = new
+            {
+                baseUrl = "/",
+                agentInstructions = "/llms.txt",
+                supportedFormats = new[]
+                {
+                    "application/json",
+                    "text/xml",
+                    "text/html"
+                },
+                updateCadence = "quarterly",
+                refreshPolicy = "Startup and bounded periodic snapshot refresh; preserve the last valid snapshot on reload failure.",
+                authentication = "none",
+                rateLimiting = "not-enforced"
+            },
+            mcp = new
+            {
+                url = "/mcp",
+                transport = "streamable-http",
+                authentication = "none",
+                rateLimit = "none",
+                tools = new[]
+                {
+                    "lookup_tax_rate",
+                    "lookup_legacy_address_rates",
+                    "get_health_status",
+                    "get_snapshot_metadata"
+                }
+            },
+            documentation = new
+            {
+                url = "/scalar/v1"
+            },
+            authentication = new
+            {
+                required = false,
+                type = "none",
+                description = "Public API; no API key, token, or user authentication is required."
+            },
+            rateLimit = new
+            {
+                enforced = false,
+                description = "No application-level rate limit is currently enforced.",
+                retryAfter = (string?)null
+            },
+            dataFreshness = new
+            {
+                status = snapshotStore.IsReady ? "ready" : "not_ready",
+                ingestedQuarter = metadata?.IngestedQuarter,
+                effectivePeriod = metadata?.EffectivePeriod,
+                lastSuccessfulIngestUtc = metadata?.LastSuccessfulIngestUtc,
+                taxRatesSourceUrl = metadata?.TaxRatesSourceUrl,
+                zipCodesSourceUrl = metadata?.ZipCodesSourceUrl,
+                addressRangesSourceUrl = metadata?.AddressRangesSourceUrl,
+                archiveChecksums = metadata?.ArchiveChecksums,
+                retainedCacheBytes = metadata?.RetainedCacheBytes
+            },
+            health = new
+            {
+                live = "/health/live",
+                ready = "/health/ready",
+                status = "/health/status"
+            },
+            legacyEndpoints = new object[]
+            {
+                new
+                {
+                    path = "/AddressRates.aspx",
+                    method = "GET",
+                    status = typedConfig.EnableLegacy ? "enabled" : "disabled",
+                    deprecated = true,
+                    replacement = "/GetTaxRate"
+                },
+                new
+                {
+                    path = "/AddressRates",
+                    method = "GET",
+                    status = "enabled",
+                    deprecated = true,
+                    replacement = "/GetTaxRate"
+                },
+                new
+                {
+                    path = "/PreciseRate",
+                    method = "GET",
+                    status = "enabled",
+                    deprecated = true,
+                    replacement = "/GetTaxRate"
+                }
+            },
+            examples = new object[]
+            {
+                new
+                {
+                    operation = "GetTaxRate",
+                    method = "GET",
+                    url = "/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501",
+                    description = "Representative address lookup for a Washington State address."
+                },
+                new
+                {
+                    operation = "LegacyAddressRates",
+                    method = "GET",
+                    url = "/AddressRates.aspx?output=xml&addr=6500%20Linderson%20Way&city=Olympia&zip=98501",
+                    description = "Deprecated compatibility example; use GetTaxRate for new integrations."
+                }
+            }
+        });
+    })
+    .WithName("ApiCatalog")
+    .WithTags("Documentation")
+    .WithSummary("Discover API metadata and machine-readable service information")
+    .Produces(StatusCodes.Status200OK);
 
 app.MapGet("/health/live", () => Results.Ok(new { status = "live" }))
     .WithName("Liveness")

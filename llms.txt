@@ -1,0 +1,58 @@
+# WA Sales Tax Lookup API
+
+Public, no-authentication Washington State sales tax lookup service.
+
+- API base URL: relative to the deployed origin
+- OpenAPI: /openapi/v1.json
+- Interactive docs: /scalar/v1
+- MCP Streamable HTTP: /mcp
+- Agent catalog: /.well-known/api-catalog
+- Live health: /health/live
+- Ready health: /health/ready
+- Snapshot/status: /health/status
+
+## Recommended lookup
+
+Use GET /GetTaxRate with:
+- addr: required street address including house number and street name
+- city: optional if zip is supplied
+- zip: optional 5-digit ZIP if city is supplied
+
+Example:
+GET /GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501
+
+## Batch lookup
+
+There is no server-side batch endpoint. Issue one public HTTP request per address. MCP clients should call lookup_tax_rate once per address and aggregate results locally. Stop or retry according to HTTP/MCP error codes.
+
+## Supported formats
+
+- Modern lookup responses: JSON
+- Health/catalog/discovery: JSON
+- OpenAPI: JSON
+- Legacy /AddressRates.aspx: XML when output=xml or text/HTML otherwise
+
+## Malformed input
+
+Malformed or blank addr: HTTP 400; MCP tool isError=true with invalid_input.
+Unknown or unmatchable address: HTTP 400.
+
+## Geocoding fallback
+
+An abbreviated street form is retried only when the original geocoder returns no candidates.
+Upstream geocoding or LOCODE failure: HTTP 500 with a problem response.
+
+## Service not ready
+
+When the snapshot is not ready, lookup and legacy endpoints return HTTP 503; MCP tools return not_ready.
+
+## Quarterly refresh
+
+quarterly tax archives are reloaded with bounded retries. A valid last snapshot is preserved if a reload fails.
+The service may download and refresh state data on startup and periodically for the active quarter.
+
+## Deprecation
+
+- /AddressRates.aspx: deprecated compatibility endpoint; use /GetTaxRate for new integrations.
+- /AddressRates: deprecated compatibility endpoint; use /GetTaxRate.
+- /PreciseRate: deprecated compatibility endpoint; use /GetTaxRate.

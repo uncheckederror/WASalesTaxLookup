@@ -20,6 +20,9 @@ steps:
 - script: dotnet build --configuration $(buildConfiguration)
   displayName: 'dotnet build $(buildConfiguration)'
 
+- script: dotnet format WASalesTax.sln --no-restore --verify-no-changes
+  displayName: 'Verify formatting'
+
 - task: DotNetCoreCLI@2
   displayName: 'Run deterministic tests'
   inputs:

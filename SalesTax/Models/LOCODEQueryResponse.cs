@@ -1,4 +1,4 @@
-﻿namespace SalesTax.Models
+namespace SalesTax.Models
 {
     // Removed content from the response
     // public readonly record struct LOCODEQueryResponse(string displayFieldName, Fieldaliases fieldAliases, Field[] fields, Feature[] features);

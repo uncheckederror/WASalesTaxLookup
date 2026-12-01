@@ -1,6 +1,11 @@
 # WASalesTaxLookup
 A re-implementation of the WA DOR's WA Sale Tax Rate Lookup URL interface project.
 
+[![.NET](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml/badge.svg)](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml)
+[![License](https://img.shields.io/github/license/uncheckederror/WASalesTaxLookup)](LICENSE)
+
+**Agent discovery:** [API catalog](https://wataxlookup.acceleratenetworks.com/.well-known/api-catalog) · [OpenAPI](https://wataxlookup.acceleratenetworks.com/openapi/v1.json) · [Scalar docs](https://wataxlookup.acceleratenetworks.com/scalar/v1) · [MCP](https://wataxlookup.acceleratenetworks.com/mcp) · [LLM instructions](https://wataxlookup.acceleratenetworks.com/llms.txt) · [Agent examples](docs/AGENT_EXAMPLES.md)
+
 # Why we built this
 Getting the correct sale tax rate for ecommerce transactions in Washington State can be tricky because tax rates vary by municipality. Making this process as simple, fast, and reliable as possible is a good way to support a high-quality checkout experience.
 
@@ -13,6 +18,17 @@ But this project was developed 14 years ago, as a Windows only app, and it conta
 This is a .NET 10 Web API app that exposes a REST API with friendly Scalar documentation and OpenAPI 3 support. You can reuse your existing API integrations with the state's sales tax API, by simply switching in the base URL while retaining the specific HTTP route and parameters. This is because we have directly re-implemented the state's existing API to make to make switching to this stand-alone app as low-effort as possible.
 
 Alternatively the /GetTaxRate endpoint will respond with a simplifed JSON payload containing the tax rate you need to complete your checkout process.
+
+## MCP tool integration
+
+The public Streamable HTTP MCP server is available at `/mcp`. It requires no API key or user authentication and exposes these read-only tools:
+
+* `lookup_tax_rate`: look up a Washington sales tax rate; `addr` is required, `city` and `zip` are optional but at least a ZIP or city should be supplied.
+* `lookup_legacy_address_rates`: call deprecated `/AddressRates.aspx` compatibility behavior; set `output` to `xml` or `text` and use `lookup_tax_rate` for new integrations.
+* `get_health_status`: report liveness and snapshot readiness.
+* `get_snapshot_metadata`: report effective period, source URLs, freshness, checksums, and cache retention.
+
+Tool calls return structured JSON and set `isError`/`is_error` on validation, readiness, or upstream failures without exposing raw exception details. Machine-readable discovery is available at `/.well-known/api-catalog` and `/openapi/v1.json`.
 
 The data required to perform the sale tax rate lookups is downloaded from the [DOR's data download page](https://dor.wa.gov/taxes-rates/sales-and-use-tax-rates/downloadable-database) when you start the application up. Every time you start the app it re-ingests all the data for the current quarter from the state, which takes a few seconds. Ideally you would redeploy the app once per quarter, on the first of the month, as that's when the new sales tax rates take effect.
 For Docker, Linux systemd, Windows service, reverse proxy, and cached archive deployment details, see [SELF_HOSTING.md](docs/SELF_HOSTING.md).
