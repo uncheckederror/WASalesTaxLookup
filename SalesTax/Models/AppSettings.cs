@@ -7,6 +7,7 @@ namespace SalesTax.Models
         public bool EnableLegacy { get; set; } = false;
         public IngestSettings Ingest { get; set; } = new();
         public ForwardedHeadersSettings ForwardedHeaders { get; set; } = new();
+        public LookupCacheSettings LookupCache { get; set; } = new();
     }
 
     public class Connectionstrings
@@ -38,5 +39,13 @@ namespace SalesTax.Models
     {
         public bool Enabled { get; set; } = false;
         public string[] KnownProxies { get; set; } = [];
+    }
+
+    public class LookupCacheSettings
+    {
+        public int GeocodingTtlSeconds { get; set; } = 300;
+        public int LocodeTtlSeconds { get; set; } = 300;
+        public int FinalLookupTtlSeconds { get; set; } = 900;
+        public int MaxEntries { get; set; } = 10000;
     }
 }

@@ -17,6 +17,8 @@ public sealed class SalesTaxMetrics : IDisposable
     private long _lookupFailureCount;
     private long _ingestionRunCount;
     private long _ingestionFailureCount;
+    private long _cacheHitCount;
+    private long _cacheMissCount;
 
     public SalesTaxMetrics()
     {
@@ -59,6 +61,16 @@ public sealed class SalesTaxMetrics : IDisposable
         }
     }
 
+    public void CacheHit(string cache)
+    {
+        Interlocked.Increment(ref _cacheHitCount);
+    }
+
+    public void CacheMiss(string cache)
+    {
+        Interlocked.Increment(ref _cacheMissCount);
+    }
+
     public string ToPrometheusText()
     {
         return
@@ -73,7 +85,13 @@ public sealed class SalesTaxMetrics : IDisposable
             $"salestax_ingestion_run_total {Interlocked.Read(ref _ingestionRunCount)}\n" +
             "# HELP salestax_ingestion_failure_total Number of failed snapshot ingestion runs.\n" +
             "# TYPE salestax_ingestion_failure_total counter\n" +
-            $"salestax_ingestion_failure_total {Interlocked.Read(ref _ingestionFailureCount)}\n";
+            $"salestax_ingestion_failure_total {Interlocked.Read(ref _ingestionFailureCount)}\n" +
+            "# HELP salestax_cache_hit_total Number of lookup cache hits.\n" +
+            "# TYPE salestax_cache_hit_total counter\n" +
+            $"salestax_cache_hit_total {Interlocked.Read(ref _cacheHitCount)}\n" +
+            "# HELP salestax_cache_miss_total Number of lookup cache misses.\n" +
+            "# TYPE salestax_cache_miss_total counter\n" +
+            $"salestax_cache_miss_total {Interlocked.Read(ref _cacheMissCount)}\n";
     }
 
     public void Dispose()

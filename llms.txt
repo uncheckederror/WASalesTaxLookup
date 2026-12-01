@@ -130,3 +130,12 @@ MCP tool calls return structured content and isError=true for invalid_input, not
 - Supported response formats: JSON; legacy XML or text/HTML
 - Update cadence: quarterly
 - Effective-date semantics: inclusive date-only; UTC quarter boundary calculation
+
+## Lookup cache
+
+- Geocoding cache TTL: 300 seconds
+- LOCODE cache TTL: 300 seconds
+- Final successful lookup TTL: 900 seconds
+- Maximum entries: 10000
+- Final cache keys include normalized address/ZIP, UTC effective date, snapshot quarter/period, and snapshot reload identity.
+- Malformed, not-ready, upstream-failure, not-found, and no-candidate responses are not cached.

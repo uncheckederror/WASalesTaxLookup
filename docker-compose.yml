@@ -20,6 +20,10 @@ services:
       Ingest__RetryIntervalMinutes: "${RetryIntervalMinutes:-5}"
       Ingest__RetentionArchiveCount: "${RetentionArchiveCount:-6}"
       Ingest__RetentionMaxBytes: "${RetentionMaxBytes:-2147483648}"
+      LookupCache__GeocodingTtlSeconds: "${GeocodingCacheTtlSeconds:-300}"
+      LookupCache__LocodeTtlSeconds: "${LocodeCacheTtlSeconds:-300}"
+      LookupCache__FinalLookupTtlSeconds: "${FinalLookupCacheTtlSeconds:-900}"
+      LookupCache__MaxEntries: "${LookupCacheMaxEntries:-10000}"
       ForwardedHeaders__Enabled: "${ForwardedHeadersEnabled:-false}"
       ForwardedHeaders__KnownProxies__0: "${ForwardedHeadersKnownProxy:-}"
     volumes:
