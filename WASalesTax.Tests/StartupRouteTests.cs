@@ -4,6 +4,8 @@ using System.Collections.Frozen;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -41,6 +43,7 @@ public class StartupRouteTests
     [InlineData("/PreciseRate?houseNumber=123&streetName=Main&shortZipCode=98501&zipPlus4=", HttpStatusCode.BadRequest)]
     [InlineData("/scalar/v1", HttpStatusCode.OK)]
     [InlineData("/openapi/v1.json", HttpStatusCode.OK)]
+    [InlineData("/.well-known/api-catalog", HttpStatusCode.OK)]
     [InlineData("/missing-route", HttpStatusCode.NotFound)]
     public async Task Startup_RouteMatrix_PreservesSupportedRoutes(string path, HttpStatusCode expectedStatus)
     {
@@ -96,6 +99,62 @@ public class StartupRouteTests
         Assert.Contains("lastSuccessfulIngestUtc", statusBody);
         Assert.Contains("archiveChecksums", statusBody);
         Assert.Contains("retainedCacheBytes", statusBody);
+    }
+
+    [Fact]
+    public async Task ApiCatalog_AdvertisesDiscoveryMetadata()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/.well-known/api-catalog");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        Assert.Equal("1.0", root.GetProperty("schemaVersion").GetString());
+        Assert.Equal("/openapi/v1.json", root.GetProperty("openapi").GetProperty("url").GetString());
+        Assert.False(root.GetProperty("authentication").GetProperty("required").GetBoolean());
+        Assert.False(root.GetProperty("rateLimit").GetProperty("enforced").GetBoolean());
+        Assert.True(root.TryGetProperty("dataFreshness", out _));
+        Assert.True(root.TryGetProperty("health", out _));
+
+        var examples = root.GetProperty("examples");
+        Assert.Contains(
+            examples.EnumerateArray()
+                .Select(example => example.GetProperty("url").GetString())
+                .ToArray(),
+            url => url!.Contains("6500", StringComparison.Ordinal)
+                && url.Contains("Linderson", StringComparison.Ordinal));
+
+        var legacyEndpoints = root.GetProperty("legacyEndpoints");
+        Assert.Contains(
+            legacyEndpoints.EnumerateArray()
+                .Select(endpoint => endpoint.Clone())
+                .ToArray(),
+            endpoint => endpoint.GetProperty("deprecated").GetBoolean()
+                && endpoint.GetProperty("replacement").GetString() == "/GetTaxRate");
+    }
+
+    [Fact]
+    public async Task OpenApiDocument_AdvertisesAgentMetadataAndExamples()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/openapi/v1.json");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = document.RootElement;
+        var description = root.GetProperty("info").GetProperty("description").GetString();
+        Assert.Contains("Authentication: none", description);
+        Assert.Contains("Rate limits: none", description);
+        Assert.Contains("6500 Linderson Way", description);
+        Assert.True(root.GetProperty("info").TryGetProperty("x-authentication", out _));
+        Assert.True(root.GetProperty("info").TryGetProperty("x-rate-limit", out _));
+        Assert.True(root.GetProperty("info").TryGetProperty("x-data-freshness", out _));
+        Assert.True(root.GetProperty("paths").TryGetProperty("/GetTaxRate", out _));
     }
 
     [Fact]
