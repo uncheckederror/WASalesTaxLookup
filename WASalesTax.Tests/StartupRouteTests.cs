@@ -212,6 +212,16 @@ public class StartupRouteTests
                 .Select(parameter => parameter.GetProperty("name").GetString())
                 .ToArray(),
             parameter => parameter == "streetAddress");
+        var addrParameter = getTaxRateParameters.EnumerateArray()
+            .Single(parameter => parameter.GetProperty("name").GetString() == "addr");
+        Assert.True(addrParameter.GetProperty("required").GetBoolean());
+        foreach (var optionalName in new[] { "city", "zip" })
+        {
+            var optionalParameter = getTaxRateParameters.EnumerateArray()
+                .Single(parameter => parameter.GetProperty("name").GetString() == optionalName);
+            Assert.False(optionalParameter.TryGetProperty("required", out var required)
+                && required.GetBoolean());
+        }
     }
 
     [Fact]

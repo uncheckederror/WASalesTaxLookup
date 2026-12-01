@@ -407,8 +407,8 @@ namespace SalesTax.Ingest
             string? cacheDirectory,
             int refreshIntervalHours,
             bool usePreIngestedArchives,
-            int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            int retentionArchiveCount,
+            long retentionMaxBytes)
         {
             if (string.IsNullOrWhiteSpace(cacheDirectory))
             {

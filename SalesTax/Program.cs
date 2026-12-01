@@ -233,6 +233,7 @@ builder.Services.AddOpenApi(options =>
                 {
                     if (parameter is OpenApiParameter concreteParameter)
                     {
+                        concreteParameter.Required = parameter.Name == "addr";
                         concreteParameter.Example = parameter.Name switch
                         {
                             "addr" => JsonValue.Create("6500 Linderson Way"),
@@ -617,7 +618,7 @@ app.MapGet("/GetTaxRate",
         "**Required Parameters:**\n" +
         "- `addr`: The street address (e.g., '6500 Linderson Way' or '201 S Jackson St'). " +
         "Do not include unit, office, or apartment numbers.\n\n" +
-        "**Optional Parameters (at least one required):**\n" +
+        "**Optional Parameters:**\n" +
         "- `city`: The city name (e.g., 'Seattle', 'Tumwater')\n" +
         "- `zip`: The 5-digit ZIP code (e.g., '98104', '98501')\n\n" +
         "**Success Response:**\n" +
