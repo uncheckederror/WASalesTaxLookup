@@ -548,6 +548,10 @@ app.MapGet("/GetTaxRate",
            string city = "",
            string zip = "") =>
     {
+        if (string.IsNullOrWhiteSpace(addr))
+        {
+            addr = httpContext.Request.Query["streetAddress"].ToString();
+        }
         var started = Stopwatch.StartNew();
         var correlationId = httpContext.Response.Headers["X-Correlation-ID"].ToString();
         using var activity = metrics.StartLookup(correlationId);
@@ -623,7 +627,7 @@ app.MapGet("/GetTaxRate",
         "- Status 500: Geocoding/LOCODE/upstream failure or no valid LOCODE/tax-rate match\n" +
         "- Status 503: Required tax snapshot is not ready\n\n" +
         "**Exact 400 Response:**\n" +
-        "```json\n{\"status\":400,\"title\":\"Invalid streetAddress\",\"type\":\"Validation failure\",\"detail\":\"The streetAddress parameter is required...\"}\n```\n\n" +
+        "```json\n{\"status\":400,\"title\":\"Invalid addr\",\"type\":\"Validation failure\",\"detail\":\"The addr parameter is required...\"}\n```\n\n" +
         "**Exact 503 Response:**\n" +
         "```json\n{\"status\":503,\"title\":\"Service not ready\",\"type\":\"Readiness failure\",\"detail\":\"Required tax datasets have not been ingested successfully.\"}\n```\n\n" +
         "**Example:** `/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501`")
@@ -1122,7 +1126,7 @@ public static class Endpoints
     {
         if (string.IsNullOrWhiteSpace(addr))
         {
-            return TypedResults.BadRequest(new ProblemDetails() { Status = 400, Title = "Invalid streetAddress", Type = "Validation failure", Detail = "The streetAddress parameter is required and may not be blank, null, or whitespace." });
+            return TypedResults.BadRequest(new ProblemDetails() { Status = 400, Title = "Invalid addr", Type = "Validation failure", Detail = "The addr parameter is required and may not be blank, null, or whitespace." });
         }
 
         if (lookupCache is not null && snapshot is not null)

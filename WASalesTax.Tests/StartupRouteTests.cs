@@ -58,6 +58,18 @@ public class StartupRouteTests
     }
 
     [Fact]
+    public async Task GetTaxRate_StreetAddressAlias_IsMappedToAddr()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync(
+            "/GetTaxRate?streetAddress=6500%20Linderson%20Way&city=Olympia&zip=98501");
+
+        Assert.NotEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task MissingConnectionStrings_DoNotPreventHostStartupInTesting()
     {
         await using var factory = new WebApplicationFactory<Program>()
@@ -175,6 +187,8 @@ public class StartupRouteTests
         Assert.Contains("Authentication: none", description);
         Assert.Contains("Rate limits: none", description);
         Assert.Contains("6500 Linderson Way", description);
+        Assert.DoesNotContain("Invalid streetAddress", description);
+        Assert.DoesNotContain("streetAddress", description);
         Assert.True(root.GetProperty("info").TryGetProperty("x-authentication", out _));
         Assert.True(root.GetProperty("info").TryGetProperty("x-rate-limit", out _));
         Assert.True(root.GetProperty("info").TryGetProperty("x-data-freshness", out _));
@@ -184,6 +198,20 @@ public class StartupRouteTests
             .GetProperty("get")
             .GetProperty("responses");
         Assert.True(getTaxRateResponses.TryGetProperty("503", out _));
+        var getTaxRateParameters = root.GetProperty("paths")
+            .GetProperty("/GetTaxRate")
+            .GetProperty("get")
+            .GetProperty("parameters");
+        Assert.Contains(
+            getTaxRateParameters.EnumerateArray()
+                .Select(parameter => parameter.GetProperty("name").GetString())
+                .ToArray(),
+            parameter => parameter == "addr");
+        Assert.DoesNotContain(
+            getTaxRateParameters.EnumerateArray()
+                .Select(parameter => parameter.GetProperty("name").GetString())
+                .ToArray(),
+            parameter => parameter == "streetAddress");
     }
 
     [Fact]
