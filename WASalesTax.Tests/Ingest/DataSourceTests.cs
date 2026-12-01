@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Threading.Tasks;
 using System.Globalization;
+using System.Linq;
 using Flurl.Http.Testing;
 using SalesTax.Ingest;
 using SalesTax.Models;
@@ -660,6 +661,45 @@ namespace WASalesTax.Tests.Ingest
                 DataSource.ApplyCacheRetention(tempDirectory, 2, 1024);
 
                 Assert.Equal(2, Directory.GetFiles(tempDirectory, "*.zip").Length);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+
+        [Fact]
+        public async Task TryIngestTaxRatesAsync_PassesCustomRetentionLimits()
+        {
+            var tempDirectory = Path.Combine(Path.GetTempPath(), "salestax-custom-retention-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                for (var index = 0; index < 3; index++)
+                {
+                    File.WriteAllBytes(
+                        Path.Combine(tempDirectory, $"old-{index}.zip"),
+                        new byte[128]);
+                }
+
+                var csvContent =
+                    "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
+                    $"Custom,61,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
+                using var server = new SimpleHttpFileServer(
+                    CreateZipBytes("custom_rates.csv", csvContent));
+
+                var result = await DataSource.TryIngestTaxRatesAsync(
+                    server.BaseUrl + "/custom_rates.zip",
+                    tempDirectory,
+                    24,
+                    true,
+                    1,
+                    512);
+
+                Assert.True(result.TryGetValue(61, out _));
+                var retained = Directory.GetFiles(tempDirectory, "*.zip");
+                Assert.True(retained.Length <= 1);
+                Assert.True(retained.Sum(path => new FileInfo(path).Length) <= 512);
             }
             finally
             {

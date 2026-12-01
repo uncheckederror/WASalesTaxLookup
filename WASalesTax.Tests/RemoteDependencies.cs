@@ -241,6 +241,17 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     }
 
     [Fact]
+    public async Task GetTaxRate_LindersonWay_Returns200()
+    {
+        var response = await _client.GetAsync(
+            "/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("\"locationCode\"", body);
+    }
+
+    [Fact]
     public async Task GetTaxRate_DoctorJoeRoad_Returns200()
     {
         // Arrange - Test both full form and abbreviated form to verify fallback abbreviation works
