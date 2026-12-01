@@ -172,13 +172,13 @@ public class McpToolsTests
             new[] { new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q1", 42, 'N', "", "") }.ToFrozenSet(),
             true,
             new TaxSnapshotMetadata(
-                "2026-Q1",
+                "Q12026",
                 "2026-01-01",
                 null,
                 null,
                 null,
                 DateTimeOffset.UtcNow,
-                new Dictionary<string, string> { ["test"] = "checksum" },
+                new Dictionary<string, string> { ["test"] = new string('0', 64) },
                 1024));
 
         Assert.True(store.TryActivate(snapshot));

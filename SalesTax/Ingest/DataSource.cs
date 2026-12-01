@@ -127,6 +127,17 @@ namespace SalesTax.Ingest
                     Log.Fatal("[Ingest] Tax rates dataset is empty.");
                     return null;
                 }
+                if (!DataSource.TryValidateArchive(
+                    cacheDirectory,
+                    ratesUrl,
+                    Math.Max(1, settings.Ingest.ArchiveMinimumBytes),
+                    Math.Max(settings.Ingest.ArchiveMinimumBytes, settings.Ingest.ArchiveMaximumBytes),
+                    out _,
+                    out _))
+                {
+                    Log.Fatal("[Ingest] Tax-rates archive failed size or integrity validation.");
+                    return null;
+                }
                 var period = Period.CurrentPeriod();
                 var now = DateTimeOffset.UtcNow;
                 var archiveChecksums = GetArchiveChecksums(
@@ -171,6 +182,17 @@ namespace SalesTax.Ingest
                     Log.Fatal("[Ingest] Short ZIP dataset is empty.");
                     return null;
                 }
+                if (!DataSource.TryValidateArchive(
+                    cacheDirectory,
+                    zipsUrl,
+                    Math.Max(1, settings.Ingest.ArchiveMinimumBytes),
+                    Math.Max(settings.Ingest.ArchiveMinimumBytes, settings.Ingest.ArchiveMaximumBytes),
+                    out _,
+                    out _))
+                {
+                    Log.Fatal("[Ingest] Short-ZIP archive failed size or integrity validation.");
+                    return null;
+                }
 
                 var addressesUrl = await DataSource.GetAddressesURLAsync(
                     settings.ConnectionStrings.BaseDataUrl,
@@ -189,6 +211,17 @@ namespace SalesTax.Ingest
                 if (addresses.Count == 0)
                 {
                     Log.Fatal("[Ingest] Address range dataset is empty.");
+                    return null;
+                }
+                if (!DataSource.TryValidateArchive(
+                    cacheDirectory,
+                    addressesUrl,
+                    Math.Max(1, settings.Ingest.ArchiveMinimumBytes),
+                    Math.Max(settings.Ingest.ArchiveMinimumBytes, settings.Ingest.ArchiveMaximumBytes),
+                    out _,
+                    out _))
+                {
+                    Log.Fatal("[Ingest] Address-range archive failed size or integrity validation.");
                     return null;
                 }
 
@@ -220,15 +253,18 @@ namespace SalesTax.Ingest
         private readonly AppSettings settings;
         private readonly TaxDataSnapshotIngestor ingestor;
         private readonly TimeSpan reloadInterval;
+        private readonly SalesTax.Observability.SalesTaxMetrics metrics;
 
         public QuarterlySnapshotReloadService(
             TaxDataSnapshotStore store,
             AppSettings settings,
-            TaxDataSnapshotIngestor ingestor)
+            TaxDataSnapshotIngestor ingestor,
+            SalesTax.Observability.SalesTaxMetrics metrics)
         {
             this.store = store;
             this.settings = settings;
             this.ingestor = ingestor;
+            this.metrics = metrics;
             reloadInterval = TimeSpan.FromHours(Math.Max(1, settings.Ingest.RefreshIntervalHours));
         }
 
@@ -248,12 +284,18 @@ namespace SalesTax.Ingest
                     settings.Ingest.RetryIntervalMinutes);
                 if (candidate is not null)
                 {
-                    store.TryActivate(candidate);
-                    Log.Information("[Ingest] Quarterly snapshot reload completed.");
+                    var activated = store.TryActivate(candidate);
+                    metrics.IngestionCompleted(activated);
+                    Log.Information(
+                        "[Ingest] Quarterly snapshot reload Outcome={Outcome} Quarter={Quarter}",
+                        activated ? "activated" : "rejected",
+                        candidate.Metadata?.IngestedQuarter);
                 }
                 else
                 {
-                    Log.Warning("[Ingest] Quarterly snapshot reload failed; preserving the last valid snapshot.");
+                    metrics.IngestionCompleted(false);
+                    Log.Warning("[Ingest] Quarterly snapshot reload Outcome={Outcome}; preserving the last valid snapshot.",
+                        "failed");
                 }
             }
         }
@@ -316,6 +358,48 @@ namespace SalesTax.Ingest
             using var stream = File.OpenRead(path);
             var hash = System.Security.Cryptography.SHA256.HashData(stream);
             return Convert.ToHexString(hash).ToLowerInvariant();
+        }
+
+        public static bool TryValidateArchive(
+            string? cacheDirectory,
+            string url,
+            long minimumBytes,
+            long maximumBytes,
+            out string? checksum,
+            out long sizeBytes)
+        {
+            checksum = null;
+            sizeBytes = 0;
+
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                return false;
+            }
+
+            var fileName = Path.GetFileName(uri.AbsolutePath);
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return false;
+            }
+
+            var path = string.IsNullOrWhiteSpace(cacheDirectory)
+                ? Path.Combine(AppContext.BaseDirectory, fileName)
+                : Path.Combine(cacheDirectory, fileName);
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            sizeBytes = new FileInfo(path).Length;
+            if (sizeBytes < minimumBytes || sizeBytes > maximumBytes)
+            {
+                return false;
+            }
+
+            using var stream = File.OpenRead(path);
+            checksum = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
+            return checksum.Length == 64;
         }
 
         private static async Task<string?> TryCacheOrDownloadAsync(

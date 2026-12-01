@@ -734,5 +734,61 @@ namespace WASalesTax.Tests.Ingest
             Assert.Empty(result);
         }
 
+        [Fact]
+        public void TryValidateArchive_RejectsTooSmallArchive()
+        {
+            var tempDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                var archivePath = Path.Combine(tempDirectory, "rates.zip");
+                File.WriteAllBytes(archivePath, [1, 2, 3]);
+
+                var valid = DataSource.TryValidateArchive(
+                    tempDirectory,
+                    "https://example.test/rates.zip",
+                    1024,
+                    2L * 1024 * 1024,
+                    out _,
+                    out var size);
+
+                Assert.False(valid);
+                Assert.Equal(3, size);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void TryValidateArchive_ReturnsSha256AndSize()
+        {
+            var tempDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                var archivePath = Path.Combine(tempDirectory, "rates.zip");
+                File.WriteAllBytes(archivePath, new byte[2048]);
+
+                var valid = DataSource.TryValidateArchive(
+                    tempDirectory,
+                    "https://example.test/rates.zip",
+                    1024,
+                    4096,
+                    out var checksum,
+                    out var size);
+
+                Assert.True(valid);
+                Assert.Equal(2048, size);
+                Assert.NotNull(checksum);
+                Assert.Equal(64, checksum!.Length);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+
     }
 }

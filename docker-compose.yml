@@ -25,6 +25,7 @@ services:
     volumes:
       - salestax-cache:/app/cache
     read_only: true
+    user: "10001:10001"
     tmpfs:
       - /tmp
     logging:
@@ -37,6 +38,15 @@ services:
         limits:
           cpus: "1.0"
           memory: "1G"
+        reservations:
+          cpus: "0.25"
+          memory: "256M"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5000/health/ready >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     restart: unless-stopped
 
 volumes:

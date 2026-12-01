@@ -30,8 +30,10 @@ namespace SalesTax.Models
 
         public bool IsEffectiveAt(DateTime timestamp)
         {
-            var date = timestamp.Date;
-            return EffectiveDate.Date <= date && date <= ExpirationDate.Date;
+            var date = DateOnly.FromDateTime(timestamp.ToUniversalTime());
+            var effective = DateOnly.FromDateTime(EffectiveDate);
+            var expiration = DateOnly.FromDateTime(ExpirationDate);
+            return effective <= date && date <= expiration;
         }
     }
 }

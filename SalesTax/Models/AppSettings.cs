@@ -27,6 +27,11 @@ namespace SalesTax.Models
         public int RetryIntervalMinutes { get; set; } = 5;
         public int RetentionArchiveCount { get; set; } = 6;
         public long RetentionMaxBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+        public int UpstreamRetryAttempts { get; set; } = 3;
+        public int UpstreamTimeoutSeconds { get; set; } = 10;
+        public int UpstreamCircuitBreakSeconds { get; set; } = 30;
+        public long ArchiveMinimumBytes { get; set; } = 100;
+        public long ArchiveMaximumBytes { get; set; } = 2L * 1024 * 1024 * 1024;
     }
 
     public class ForwardedHeadersSettings

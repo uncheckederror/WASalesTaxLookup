@@ -189,7 +189,7 @@ namespace SalesTax.Parsing
             {
                 return m_debugCurrentPeriod;
             }
-            return new Period(DateTime.Now);
+            return new Period(DateTime.UtcNow);
         }
 
         public static Period Parse(string periodYear)
