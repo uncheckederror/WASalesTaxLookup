@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+  attestations: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test build
+        run: dotnet restore && dotnet build -c Release --no-restore
+      - name: Deterministic tests
+        run: dotnet test WASalesTax.Tests/WASalesTax.Tests.csproj -c Release --no-build --filter "Category!=Live"
+      - name: Publish Linux
+        run: dotnet publish SalesTax/SalesTax.csproj -c Release -r linux-x64 --self-contained false -o artifacts/linux
+      - name: Publish Windows
+        run: dotnet publish SalesTax/SalesTax.csproj -c Release -r win-x64 --self-contained false -o artifacts/windows
+      - name: Package Linux
+        run: tar -C artifacts/linux -czf SalesTax-linux-x64.tar.gz .
+      - name: Package Windows
+        run: cd artifacts/windows && zip -r ../../SalesTax-win-x64.zip .
+      - name: Generate checksums
+        run: sha256sum SalesTax-linux-x64.tar.gz SalesTax-win-x64.zip > SHA256SUMS
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=tag
+            type=sha
+      - name: Build container smoke image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: salestax:release-smoke
+      - name: Docker smoke check
+        run: |
+          docker run -d --name salestax-smoke -p 127.0.0.1:5100:5000 salestax:release-smoke
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS http://127.0.0.1:5100/health/live >/dev/null; then
+              docker rm -f salestax-smoke
+              exit 0
+            fi
+            sleep 10
+          done
+          docker logs salestax-smoke
+          docker rm -f salestax-smoke
+          exit 1
+      - name: Build and push container
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SalesTax-linux-x64.tar.gz
+            SalesTax-win-x64.zip
+            SHA256SUMS

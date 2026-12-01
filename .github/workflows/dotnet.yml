@@ -2,9 +2,8 @@ name: .NET
 
 on:
   push:
-    branches: [ master ]
+    branches: [ "**" ]
   pull_request:
-    branches: [ master ]
 
 jobs:
   build:
@@ -12,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Setup .NET
-      uses: actions/setup-dotnet@v1
+      uses: actions/setup-dotnet@v4
       with:
         dotnet-version: 10.0.x
     - name: Restore dependencies
@@ -33,6 +32,26 @@ jobs:
             sleep 15
           fi
         done
+        exit 1
+    - name: Validate Compose
+      run: docker compose config
+    - name: Build container
+      run: docker build -t salestax:ci .
+    - name: Container smoke check
+      run: |
+        docker run -d --name salestax-ci -p 127.0.0.1:5100:5000 \
+          -e ASPNETCORE_ENVIRONMENT=Production \
+          salestax:ci
+        for attempt in 1 2 3 4 5 6; do
+          if curl -fsS --max-time 10 http://127.0.0.1:5100/health/live >/dev/null &&
+             curl -fsS --max-time 10 http://127.0.0.1:5100/health/ready >/dev/null; then
+            docker rm -f salestax-ci
+            exit 0
+          fi
+          sleep 10
+        done
+        docker logs salestax-ci
+        docker rm -f salestax-ci
         exit 1
     - name: Upload coverage
       if: always()

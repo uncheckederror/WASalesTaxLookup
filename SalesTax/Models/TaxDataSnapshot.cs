@@ -9,7 +9,9 @@ public sealed record TaxSnapshotMetadata(
     string? TaxRatesSourceUrl,
     string? ZipCodesSourceUrl,
     string? AddressRangesSourceUrl,
-    DateTimeOffset LastSuccessfulIngestUtc);
+    DateTimeOffset LastSuccessfulIngestUtc,
+    Dictionary<string, string>? ArchiveChecksums = null,
+    long RetainedCacheBytes = 0);
 
 public sealed record TaxDataSnapshot(
     FrozenDictionary<int, TaxRate> TaxRates,

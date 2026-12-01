@@ -5,6 +5,8 @@
     {
         public Connectionstrings ConnectionStrings { get; set; } = new();
         public bool EnableLegacy { get; set; } = false;
+        public IngestSettings Ingest { get; set; } = new();
+        public ForwardedHeadersSettings ForwardedHeaders { get; set; } = new();
     }
 
     public class Connectionstrings
@@ -13,5 +15,23 @@
         public string BaseDataUrl { get; set; } = string.Empty;
         public string GeocodingServiceBaseURL { get; set; } = string.Empty;
         public string LOCODELookupBaseURL { get; set; } = string.Empty;
+    }
+
+    public class IngestSettings
+    {
+        public string CacheDirectory { get; set; } = string.Empty;
+        public int RefreshIntervalHours { get; set; } = 24;
+        public bool UsePreIngestedArchives { get; set; } = true;
+        public int StartupRetryAttempts { get; set; } = 3;
+        public int RecoveryRetryAttempts { get; set; } = 3;
+        public int RetryIntervalMinutes { get; set; } = 5;
+        public int RetentionArchiveCount { get; set; } = 6;
+        public long RetentionMaxBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+    }
+
+    public class ForwardedHeadersSettings
+    {
+        public bool Enabled { get; set; } = false;
+        public string[] KnownProxies { get; set; } = [];
     }
 }

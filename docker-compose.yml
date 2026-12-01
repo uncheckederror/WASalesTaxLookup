@@ -1,0 +1,43 @@
+services:
+  salestax:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${SALESTAX_PORT:-5000}:5000"
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:5000
+      ASPNETCORE_ENVIRONMENT: Production
+      EnableLegacy: "${EnableLegacy:-true}"
+      ConnectionStrings__BaseDataUrl: "${BaseDataUrl:-https://dor.wa.gov/sites/default/files/}"
+      ConnectionStrings__GeocodingServiceBaseURL: "${GeocodingServiceBaseURL:-https://webgis.dor.wa.gov/arcgis/rest/services/Locators/WA_Address/GeocodeServer/findAddressCandidates}"
+      ConnectionStrings__LOCODELookupBaseURL: "${LOCODELookupBaseURL:-https://webgis.dor.wa.gov/arcgis/rest/services/Programs/WADOR_SalesTax/MapServer/4/query}"
+      Ingest__CacheDirectory: /app/cache
+      Ingest__RefreshIntervalHours: "${RefreshIntervalHours:-24}"
+      Ingest__UsePreIngestedArchives: "${UsePreIngestedArchives:-true}"
+      Ingest__StartupRetryAttempts: "${StartupRetryAttempts:-3}"
+      Ingest__RecoveryRetryAttempts: "${RecoveryRetryAttempts:-3}"
+      Ingest__RetryIntervalMinutes: "${RetryIntervalMinutes:-5}"
+      Ingest__RetentionArchiveCount: "${RetentionArchiveCount:-6}"
+      Ingest__RetentionMaxBytes: "${RetentionMaxBytes:-2147483648}"
+      ForwardedHeaders__Enabled: "${ForwardedHeadersEnabled:-false}"
+      ForwardedHeaders__KnownProxies__0: "${ForwardedHeadersKnownProxy:-}"
+    volumes:
+      - salestax-cache:/app/cache
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "1G"
+    restart: unless-stopped
+
+volumes:
+  salestax-cache:
