@@ -5,8 +5,6 @@ Description=SalesTax
 Type=simple
 User=salestax
 Group=salestax
-User=salestax
-Group=salestax
 WorkingDirectory=/var/www/SalesTax
 Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
 Environment=Ingest__CacheDirectory=/var/cache/salestax

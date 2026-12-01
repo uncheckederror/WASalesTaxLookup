@@ -88,6 +88,25 @@ public class DeploymentConfigTests
     }
 
     [Fact]
+    public void UpdateAndReleaseScriptsContainSafetySteps()
+    {
+        var root = FindRepositoryRoot();
+        Assert.NotNull(root);
+
+        var updateScript = File.ReadAllText(Path.Combine(root!, "scripts", "update-systemd.sh"));
+        Assert.Contains("SHA256SUMS", updateScript);
+        Assert.Contains("BACKUP_DIR", updateScript);
+        Assert.Contains("health/ready", updateScript);
+        Assert.Contains("rolled back", updateScript);
+
+        var releaseWorkflow = File.ReadAllText(Path.Combine(root!, ".github", "workflows", "release.yml"));
+        Assert.Contains("Deterministic tests", releaseWorkflow);
+        Assert.Contains("Docker smoke check", releaseWorkflow);
+        Assert.Contains("SHA256SUMS", releaseWorkflow);
+        Assert.Contains("linux/amd64,linux/arm64", releaseWorkflow);
+    }
+
+    [Fact]
     public void ComposePublishesOnlyLoopbackPort()
     {
         var root = FindRepositoryRoot();

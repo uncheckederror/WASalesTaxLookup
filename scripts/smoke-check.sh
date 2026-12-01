@@ -23,7 +23,11 @@ printf '%s' "$READY" | grep -q '"lastSuccessfulIngestUtc"' || {
     exit 1
 }
 
-curl -fsS --max-time 30 "$BASE_URL/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501" >/dev/null
+MODERN="$(curl -fsS --max-time 30 "$BASE_URL/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501")"
+printf '%s' "$MODERN" | grep -E -q '"locationCode"[[:space:]]*:[[:space:]]*[1-9]' || {
+    echo "Modern lookup response is missing locationCode."
+    exit 1
+}
 LEGACY="$(curl -fsS --max-time 30 "$BASE_URL/AddressRates.aspx?output=xml&addr=6500%20Linderson%20way&city=&zip=98501")"
 printf '%s' "$LEGACY" | grep -q 'loccode="' || {
     echo "Legacy lookup response is missing loccode."

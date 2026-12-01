@@ -9,7 +9,10 @@ RUN dotnet restore WASalesTax.sln \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /out .
-RUN addgroup --system salestax \
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && addgroup --system salestax \
  && adduser --system --ingroup salestax --home /app salestax \
  && mkdir -p /app/cache \
  && chown -R salestax:salestax /app

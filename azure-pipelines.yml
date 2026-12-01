@@ -35,6 +35,13 @@ steps:
     projects: '**/*Tests/*.csproj'
     arguments: '--configuration $(buildConfiguration) --no-build --filter "Category=Live"'
 
+
+
+- script: docker compose config
+  displayName: 'Validate Docker Compose'
+- script: docker build -t salestax:ci .
+  displayName: 'Build container image'
+
 - task: PublishPipelineArtifact@1
   inputs:
     artifactName: 'SalesTax'

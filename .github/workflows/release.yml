@@ -19,6 +19,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Test build
+        run: dotnet restore && dotnet build -c Release --no-restore
+      - name: Deterministic tests
+        run: dotnet test WASalesTax.Tests/WASalesTax.Tests.csproj -c Release --no-build --filter "Category!=Live"
       - name: Publish Linux
         run: dotnet publish SalesTax/SalesTax.csproj -c Release -r linux-x64 --self-contained false -o artifacts/linux
       - name: Publish Windows
@@ -45,6 +49,25 @@ jobs:
           tags: |
             type=ref,event=tag
             type=sha
+      - name: Build container smoke image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: salestax:release-smoke
+      - name: Docker smoke check
+        run: |
+          docker run -d --name salestax-smoke -p 127.0.0.1:5100:5000 salestax:release-smoke
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS http://127.0.0.1:5100/health/live >/dev/null; then
+              docker rm -f salestax-smoke
+              exit 0
+            fi
+            sleep 10
+          done
+          docker logs salestax-smoke
+          docker rm -f salestax-smoke
+          exit 1
       - name: Build and push container
         uses: docker/build-push-action@v6
         with:

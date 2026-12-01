@@ -21,7 +21,11 @@ id "$SERVICE_USER" >/dev/null 2>&1 || useradd --system --gid "$SERVICE_USER" --h
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$INSTALL_DIR"
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" "$CACHE_DIR"
 
-cp -a "$PUBLISH_DIR"/. "$INSTALL_DIR"/
+STAGING_DIR="$(mktemp -d /var/lib/salestax-staging.XXXXXX)"
+cp -a "$PUBLISH_DIR"/. "$STAGING_DIR"/
+(cd "$STAGING_DIR" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$STAGING_DIR/SHA256SUMS"
+chown -R "$SERVICE_USER":"$SERVICE_USER" "$STAGING_DIR"
+cp -a "$STAGING_DIR"/. "$INSTALL_DIR"/
 chown -R "$SERVICE_USER":"$SERVICE_USER" "$INSTALL_DIR" "$CACHE_DIR"
 
 install -m 0644 salestax.service /etc/systemd/system/salestax.service
