@@ -1,55 +1,119 @@
 # WASalesTaxLookup
-A re-implementation of the WA DOR's WA Sale Tax Rate Lookup URL interface project.
+
+WASalesTaxLookup is a .NET 10 web API for looking up Washington State sales tax rates for addresses and ZIP codes. It provides a modern JSON endpoint, compatibility endpoints for existing DOR integrations, interactive API documentation, and machine-readable discovery for agents and MCP clients.
 
 [![.NET](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml/badge.svg)](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml)
 [![License](https://img.shields.io/github/license/uncheckederror/WASalesTaxLookup)](LICENSE)
 
-**Agent discovery:** [API catalog](https://wataxlookup.acceleratenetworks.com/.well-known/api-catalog) · [OpenAPI](https://wataxlookup.acceleratenetworks.com/openapi/v1.json) · [Scalar docs](https://wataxlookup.acceleratenetworks.com/scalar/v1) · [MCP](https://wataxlookup.acceleratenetworks.com/mcp) · [LLM instructions](https://wataxlookup.acceleratenetworks.com/llms.txt) · [Agent examples](docs/AGENT_EXAMPLES.md)
+## Agent and API discovery
 
-# Why we built this
-Getting the correct sale tax rate for ecommerce transactions in Washington State can be tricky because tax rates vary by municipality. Making this process as simple, fast, and reliable as possible is a good way to support a high-quality checkout experience.
+- [API catalog](https://wataxlookup.acceleratenetworks.com/.well-known/api-catalog)
+- [OpenAPI document](https://wataxlookup.acceleratenetworks.com/openapi/v1.json)
+- [Scalar API reference](https://wataxlookup.acceleratenetworks.com/scalar/v1)
+- [MCP server](https://wataxlookup.acceleratenetworks.com/mcp)
+- [LLM instructions](https://wataxlookup.acceleratenetworks.com/llms.txt)
+- [Agent lookup examples](docs/AGENT_EXAMPLES.md)
 
-# How we built this
-The state published the source code for their current API on their website:
-[Source code for the existing API](https://dor.wa.gov/washington-sales-tax-rate-library-source-code)
+The service uses a public/no-authentication API. The HTTP interface is documented in OpenAPI, and the MCP server exposes read-only lookup, health, and snapshot metadata tools.
 
-But this project was developed 14 years ago, as a Windows only app, and it contains a variety of functionality that isn't strictly necessary for the ecommerce use case. To leverage these opportunities for enhancement this project is a ground up re-implementation of the DOR's existing sales tax API. 
+## Endpoints
 
-This is a .NET 10 Web API app that exposes a REST API with friendly Scalar documentation and OpenAPI 3 support. You can reuse your existing API integrations with the state's sales tax API, by simply switching in the base URL while retaining the specific HTTP route and parameters. This is because we have directly re-implemented the state's existing API to make to make switching to this stand-alone app as low-effort as possible.
+### Modern API
 
-Alternatively the /GetTaxRate endpoint will respond with a simplifed JSON payload containing the tax rate you need to complete your checkout process.
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/GetTaxRate` | Return the effective sales tax rate for a Washington address. |
+| `GET` | `/health/live` | Report process liveness. |
+| `GET` | `/health/ready` | Report whether the active tax snapshot is ready. |
+| `GET` | `/health/status` | Return snapshot freshness and source metadata. |
+| `GET` | `/metrics` | Expose Prometheus text-format counters and lookup metrics. |
+| `GET` | `/openapi/v1.json` | Return the OpenAPI document. |
+| `GET` | `/scalar/v1` | Open the interactive Scalar API reference. |
 
-## MCP tool integration
+Example:
 
-The public Streamable HTTP MCP server is available at `/mcp`. It requires no API key or user authentication and exposes these read-only tools:
+```text
+GET /GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501
+```
 
-* `lookup_tax_rate`: look up a Washington sales tax rate; `addr` is required, `city` and `zip` are optional but at least a ZIP or city should be supplied.
-* `lookup_legacy_address_rates`: call deprecated `/AddressRates.aspx` compatibility behavior; set `output` to `xml` or `text` and use `lookup_tax_rate` for new integrations.
-* `get_health_status`: report liveness and snapshot readiness.
-* `get_snapshot_metadata`: report effective period, source URLs, freshness, checksums, and cache retention.
+### Legacy compatibility
 
-Tool calls return structured JSON and set `isError`/`is_error` on validation, readiness, or upstream failures without exposing raw exception details. Machine-readable discovery is available at `/.well-known/api-catalog` and `/openapi/v1.json`.
+These endpoints are deprecated for new integrations. Use `/GetTaxRate` when possible.
 
-The data required to perform sales tax rate lookups is ingested from the [DOR's data download page](https://dor.wa.gov/taxes-rates/sales-and-use-tax-rates/downloadable-database) when the application starts. A hosted snapshot reload service then checks for the latest quarter on the `Ingest__RefreshIntervalHours` schedule (24 hours by default). Reload attempts are bounded by `Ingest__RecoveryRetryAttempts`, and use `Ingest__RetryIntervalMinutes` between retries. If a reload fails or produces an invalid snapshot, the last valid snapshot remains active; restart or redeploy is not required for scheduled refreshes.
-For Docker, Linux systemd, Windows service, reverse proxy, and cached archive deployment details, see [SELF_HOSTING.md](docs/SELF_HOSTING.md).
+| Method | Path | Compatibility behavior |
+| --- | --- | --- |
+| `GET` | `/AddressRates.aspx` | DOR-style XML or text response format. |
+| `GET` | `/AddressRates` | Legacy address lookup compatibility. |
+| `GET` | `/PreciseRate` | Legacy precise lookup compatibility, including `zipPlus4` precision. |
 
-Because .NET 10 is multiplatform this project offers support for Windows and Linux. It may work on OS X, but this has not been tested.
+## Snapshot refresh behavior
 
-[Read more about building this project here.](https://thomasryan.dev/2025/01/wa-sales-tax-lookup-api-new-year.html)
+On startup, the application downloads or loads cached Washington tax archives and activates a complete candidate snapshot before reporting ready. A hosted reload service checks for newer archives every `Ingest__RefreshIntervalHours` (24 hours by default).
 
-# How to use this API
-Read through our [API docs](https://wataxlookup.acceleratenetworks.com/scalar/v1) and make some test requests.
+Reloads use:
 
-[Documentation on the DOR's existing API](https://dor.wa.gov/taxes-rates/retail-sales-tax/destination-based-sales-tax-and-streamlined-sales-tax/wa-sales-tax-rate-lookup-url-interface) which applies to this API as well.
+- `Ingest__RecoveryRetryAttempts` for bounded recovery retries.
+- `Ingest__RetryIntervalMinutes` for retry spacing.
+- Atomic snapshot activation after archive, quarter, effective-date, checksum, and required-dataset validation.
 
-# How to run this locally
-* Clone this repo
-* Install the [latest version of .NET 10](https://dotnet.microsoft.com/download) on your system
-* Open a shell in your local copy of this repo
-* cd into the SalesTax folder
-* Execute the "dotnet run" command
-* Use a browser navigate to the localhost URL provided in the shell window
-* View the interactive docs at "/scalar/v1"
+A failed or invalid reload preserves the last valid active snapshot. Restarting or redeploying is not required for scheduled refreshes.
 
-# Troubleshooting
-All of the data the app requires is ingested on start up. You can verify that everything is working correctly by executing a test request from the API docs. 
+## Quick start
+
+### .NET 10
+
+Requirements:
+
+- .NET 10 SDK
+- Network access to the configured Washington State DOR and GIS endpoints
+
+```powershell
+dotnet restore WASalesTax.sln
+dotnet run --project SalesTax/SalesTax.csproj
+```
+
+Open `http://localhost:5000/scalar/v1` unless the application is configured with a different URL.
+
+### Docker
+
+The Compose service publishes only on the loopback host interface by default.
+
+```powershell
+docker compose up --build
+```
+
+Then open `http://127.0.0.1:5000/scalar/v1`.
+
+For production settings and deployment options, see [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
+
+## MCP tooling
+
+The public Streamable HTTP MCP server is available at `/mcp`. It requires no API key or bearer token and exposes read-only tools:
+
+- `lookup_tax_rate`: look up a Washington State tax rate.
+- `lookup_legacy_address_rates`: call the deprecated DOR compatibility format.
+- `get_health_status`: report liveness/readiness information.
+- `get_snapshot_metadata`: report effective period, source URLs, checksums, freshness, and cache retention.
+
+See [docs/AGENT_EXAMPLES.md](docs/AGENT_EXAMPLES.md) for address-to-rate and batch lookup examples.
+
+## Lookup caching
+
+Successful geocoding, LOCODE, and final lookup results use bounded in-memory caches with short configurable TTLs. Final lookup cache keys include normalized address/ZIP, the UTC effective date, snapshot quarter/period, and snapshot reload identity.
+
+Malformed input, not-ready responses, upstream failures, and not-found responses are not cached.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Agent examples](docs/AGENT_EXAMPLES.md)
+- [Validation](docs/VALIDATION.md)
+- [Runbook](docs/RUNBOOK.md)
+- [Self-hosting](docs/SELF_HOSTING.md)
+- [Fixture boundaries](docs/FIXTURES.md)
+- [Edit boundaries](docs/EDIT_BOUNDARIES.md)
+- [Contributing](CONTRIBUTING.md)
+
+## DOR source
+
+This implementation follows the Washington State Department of Revenue sales tax lookup interface: [DOR lookup URL interface](https://dor.wa.gov/taxes-rates/retail-sales-tax/destination-based-sales-tax-and-streamlined-sales-tax/wa-sales-tax-rate-lookup-url-interface).
