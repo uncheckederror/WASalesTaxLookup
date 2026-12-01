@@ -63,6 +63,22 @@ sudo systemctl status salestax.service
 The unit uses `http://127.0.0.1:5000` by default. An environment file or systemd
 drop-in can override `ASPNETCORE_URLS`.
 
+The service runs as the dedicated `salestax` system account. Create and start it with:
+
+```sh
+sudo scripts/install-systemd.sh ./SalesTax/bin/Release/net10.0/publish
+```
+
+For later releases:
+
+```sh
+sudo scripts/update-systemd.sh ./SalesTax/bin/Release/net10.0/publish
+```
+
+Create `/var/cache/salestax` and `/var/www/SalesTax`, grant ownership to `salestax`,
+and ensure the environment file at `/etc/salestax/salestax.env` is readable only
+by root and the service account.
+
 ## Windows service
 
 Publish the app for `win-x64`, install it under `C:\Services\SalesTax`, and configure
@@ -75,3 +91,14 @@ published executable.
 
 Samples are provided in `deploy/nginx/salestax.conf` and `deploy/caddy/Caddyfile`.
 The app should be available only on loopback and the reverse proxy should terminate TLS.
+
+For Nginx with Let's Encrypt, install Certbot and the Nginx plugin, then obtain a
+certificate:
+
+```sh
+sudo certbot --nginx -d salestax.example.com
+```
+
+Caddy can obtain and renew certificates automatically. Replace
+`salestax.example.com` in `deploy/caddy/Caddyfile`, copy it to `/etc/caddy/Caddyfile`,
+and start Caddy.

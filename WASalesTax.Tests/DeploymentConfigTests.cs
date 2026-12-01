@@ -35,6 +35,32 @@ public class DeploymentConfigTests
         Assert.Contains("ExecStart=/usr/bin/dotnet /var/www/SalesTax/SalesTax.dll", unit);
         Assert.Contains("ASPNETCORE_URLS=http://127.0.0.1:5000", unit);
         Assert.Contains("EnvironmentFile=-/etc/salestax/salestax.env", unit);
+        Assert.Contains("User=salestax", unit);
+        Assert.Contains("ProtectSystem=full", unit);
+        Assert.Contains("ProtectHome=true", unit);
+        Assert.Contains("PrivateTmp=true", unit);
+        Assert.Contains("NoNewPrivileges=true", unit);
+        Assert.Contains("ReadWritePaths=/var/cache/salestax /var/www/SalesTax", unit);
+    }
+
+    [Fact]
+    public void ProxyConfigurationsIncludeTlsHeadersAndTimeouts()
+    {
+        var root = FindRepositoryRoot();
+        Assert.NotNull(root);
+
+        var nginx = File.ReadAllText(Path.Combine(root!, "deploy", "nginx", "salestax.conf"));
+        Assert.Contains("listen 443 ssl", nginx);
+        Assert.Contains("X-Forwarded-Proto", nginx);
+        Assert.Contains("proxy_read_timeout 60s", nginx);
+        Assert.Contains("X-Content-Type-Options", nginx);
+        Assert.Contains("limit_req_zone", nginx);
+
+        var caddy = File.ReadAllText(Path.Combine(root!, "deploy", "caddy", "Caddyfile"));
+        Assert.Contains("reverse_proxy 127.0.0.1:5000", caddy);
+        Assert.Contains("X-Forwarded-Proto", caddy);
+        Assert.Contains("response_header_timeout 60s", caddy);
+        Assert.Contains("X-Content-Type-Options", caddy);
     }
 
     [Fact]
