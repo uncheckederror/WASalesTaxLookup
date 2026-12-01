@@ -30,7 +30,7 @@ The public Streamable HTTP MCP server is available at `/mcp`. It requires no API
 
 Tool calls return structured JSON and set `isError`/`is_error` on validation, readiness, or upstream failures without exposing raw exception details. Machine-readable discovery is available at `/.well-known/api-catalog` and `/openapi/v1.json`.
 
-The data required to perform the sale tax rate lookups is downloaded from the [DOR's data download page](https://dor.wa.gov/taxes-rates/sales-and-use-tax-rates/downloadable-database) when you start the application up. Every time you start the app it re-ingests all the data for the current quarter from the state, which takes a few seconds. Ideally you would redeploy the app once per quarter, on the first of the month, as that's when the new sales tax rates take effect.
+The data required to perform sales tax rate lookups is ingested from the [DOR's data download page](https://dor.wa.gov/taxes-rates/sales-and-use-tax-rates/downloadable-database) when the application starts. A hosted snapshot reload service then checks for the latest quarter on the `Ingest__RefreshIntervalHours` schedule (24 hours by default). Reload attempts are bounded by `Ingest__RecoveryRetryAttempts`, and use `Ingest__RetryIntervalMinutes` between retries. If a reload fails or produces an invalid snapshot, the last valid snapshot remains active; restart or redeploy is not required for scheduled refreshes.
 For Docker, Linux systemd, Windows service, reverse proxy, and cached archive deployment details, see [SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
 Because .NET 10 is multiplatform this project offers support for Windows and Linux. It may work on OS X, but this has not been tested.
