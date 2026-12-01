@@ -1,6 +1,11 @@
 @SalesTax_HostAddress = http://localhost:5069
 
-GET {{SalesTax_HostAddress}}/weatherforecast/
+GET {{SalesTax_HostAddress}}/health/live
+Accept: application/json
+
+###
+
+GET {{SalesTax_HostAddress}}/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501
 Accept: application/json
 
 ###

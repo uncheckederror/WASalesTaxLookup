@@ -64,6 +64,35 @@ public sealed class TaxDataSnapshotStore
 
         lock (sync)
         {
+            if (candidate.Metadata is not null)
+            {
+                if (candidate.Metadata.LastSuccessfulIngestUtc == default)
+                {
+                    return false;
+                }
+                if (string.IsNullOrWhiteSpace(candidate.Metadata.IngestedQuarter)
+                    || !candidate.Metadata.IngestedQuarter.StartsWith('Q')
+                    || candidate.Metadata.IngestedQuarter.Length != 6)
+                {
+                    return false;
+                }
+                if (candidate.Metadata.RetainedCacheBytes < 0)
+                {
+                    return false;
+                }
+                if (candidate.Metadata.ArchiveChecksums is not null)
+                {
+                    foreach (var checksum in candidate.Metadata.ArchiveChecksums)
+                    {
+                        if (string.IsNullOrWhiteSpace(checksum.Key)
+                            || string.IsNullOrWhiteSpace(checksum.Value)
+                            || checksum.Value.Length != 64)
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
             if (candidate.TaxRates.Count == 0)
             {
                 return false;
@@ -76,11 +105,24 @@ public sealed class TaxDataSnapshotStore
             var hasActiveRate = false;
             foreach (var rate in candidate.TaxRates.Values)
             {
-                if (rate.EffectiveDate > rate.ExpirationDate)
+                var effective = DateOnly.FromDateTime(rate.EffectiveDate);
+                var expiration = DateOnly.FromDateTime(rate.ExpirationDate);
+                if (effective > expiration)
                 {
                     return false;
                 }
-                if (rate.IsEffectiveAt(DateTime.Now))
+                if (!double.IsFinite(rate.State)
+                    || !double.IsFinite(rate.Local)
+                    || !double.IsFinite(rate.RTA)
+                    || !double.IsFinite(rate.Rate)
+                    || rate.State < 0
+                    || rate.Local < 0
+                    || rate.RTA < 0
+                    || rate.Rate < 0)
+                {
+                    return false;
+                }
+                if (rate.IsEffectiveAt(DateTime.UtcNow))
                 {
                     hasActiveRate = true;
                 }

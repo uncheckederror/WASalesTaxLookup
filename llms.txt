@@ -10,6 +10,7 @@ Public, no-authentication Washington State sales tax lookup service.
 - Live health: /health/live
 - Ready health: /health/ready
 - Snapshot/status: /health/status
+- Prometheus metrics: /metrics
 
 ## Recommended lookup
 
@@ -53,6 +54,86 @@ The service may download and refresh state data on startup and periodically for 
 
 ## Deprecation
 
+## MCP registration
+
+Register the public Streamable HTTP server:
+
+```json
+{
+  "mcpServers": {
+    "wa-sales-tax": {
+      "type": "http",
+      "url": "https://host.example/mcp"
+    }
+  }
+}
+```
+
+No API key or bearer token is required.
+
+## MCP tool examples
+
+Call lookup_tax_rate:
+
+```json
+{
+  "name": "lookup_tax_rate",
+  "arguments": {
+    "addr": "6500 Linderson Way",
+    "city": "Olympia",
+    "zip": "98501"
+  }
+}
+```
+
+Call health and snapshot tools:
+
+```json
+{"name":"get_health_status","arguments":{}}
+{"name":"get_snapshot_metadata","arguments":{}}
+```
+
+## HTTP SDK example
+
+```javascript
+const response = await fetch(
+  new URL("/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501", baseUrl),
+  { headers: { "X-Correlation-ID": crypto.randomUUID() } }
+);
+if (!response.ok) {
+  const problem = await response.json();
+  throw new Error(`${response.status}: ${problem.detail ?? problem.title}`);
+}
+const taxRate = await response.json();
+```
+
 - /AddressRates.aspx: deprecated compatibility endpoint; use /GetTaxRate for new integrations.
-- /AddressRates: deprecated compatibility endpoint; use /GetTaxRate.
-- /PreciseRate: deprecated compatibility endpoint; use /GetTaxRate.
+
+## Error contracts
+
+- HTTP 400: invalid, blank, or unmatchable address input.
+- HTTP 500: geocoding, LOCODE, upstream, or tax-rate matching failure.
+- HTTP 503:
+
+```json
+{"status":503,"title":"Service not ready","type":"Readiness failure","detail":"Required tax datasets have not been ingested successfully."}
+```
+
+MCP tool calls return structured content and isError=true for invalid_input, not_ready, lookup_failed, upstream_failure, and legacy_disabled.
+
+## Changelog metadata
+
+- Discovery schema version: 1.0
+- API version: v1
+- Supported response formats: JSON; legacy XML or text/HTML
+- Update cadence: quarterly
+- Effective-date semantics: inclusive date-only; UTC quarter boundary calculation
+
+## Lookup cache
+
+- Geocoding cache TTL: 300 seconds
+- LOCODE cache TTL: 300 seconds
+- Final successful lookup TTL: 900 seconds
+- Maximum entries: 10000
+- Final cache keys include normalized address/ZIP, UTC effective date, snapshot quarter/period, and snapshot reload identity.
+- Malformed, not-ready, upstream-failure, not-found, and no-candidate responses are not cached.

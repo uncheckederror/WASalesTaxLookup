@@ -38,14 +38,14 @@ public class StartupRouteTests
     }
 
     [Theory]
-    [InlineData("/AddressRates", HttpStatusCode.BadRequest)]
-    [InlineData("/PreciseRate?houseNumber=123&streetName=Main&shortZipCode=98101&zipPlus4=", HttpStatusCode.BadRequest)]
-    [InlineData("/PreciseRate?houseNumber=123&streetName=Main&shortZipCode=98501&zipPlus4=", HttpStatusCode.BadRequest)]
     [InlineData("/scalar/v1", HttpStatusCode.OK)]
     [InlineData("/openapi/v1.json", HttpStatusCode.OK)]
     [InlineData("/.well-known/api-catalog", HttpStatusCode.OK)]
     [InlineData("/mcp", HttpStatusCode.MethodNotAllowed)]
     [InlineData("/llms.txt", HttpStatusCode.OK)]
+    [InlineData("/AddressRates", HttpStatusCode.NotFound)]
+    [InlineData("/PreciseRate?houseNumber=6500&streetName=Linderson%20Way&shortZipCode=98501&zipPlus4=6561", HttpStatusCode.NotFound)]
+    [InlineData("/metrics", HttpStatusCode.OK)]
     [InlineData("/missing-route", HttpStatusCode.NotFound)]
     public async Task Startup_RouteMatrix_PreservesSupportedRoutes(string path, HttpStatusCode expectedStatus)
     {
@@ -80,6 +80,21 @@ public class StartupRouteTests
         var response = await client.GetAsync("/GetTaxRate?addr=&city=&zip=");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MetricsEndpoint_ExposesPrometheusCounters()
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/metrics");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("salestax_lookup_total", body);
+        Assert.Contains("salestax_lookup_failure_total", body);
+        Assert.Contains("text/plain", response.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]
@@ -122,6 +137,9 @@ public class StartupRouteTests
         Assert.Equal("/llms.txt", root.GetProperty("service").GetProperty("agentInstructions").GetString());
         Assert.Equal("quarterly", root.GetProperty("service").GetProperty("updateCadence").GetString());
         Assert.True(root.GetProperty("service").GetProperty("supportedFormats").GetArrayLength() >= 3);
+        Assert.Equal("/metrics", root.GetProperty("observability").GetProperty("metrics").GetString());
+        Assert.Equal("UTC", root.GetProperty("effectiveDates").GetProperty("timezone").GetString());
+        Assert.True(root.GetProperty("upstreamResilience").TryGetProperty("retryAttempts", out _));
         Assert.True(root.TryGetProperty("dataFreshness", out _));
         Assert.True(root.TryGetProperty("health", out _));
 
@@ -161,6 +179,11 @@ public class StartupRouteTests
         Assert.True(root.GetProperty("info").TryGetProperty("x-rate-limit", out _));
         Assert.True(root.GetProperty("info").TryGetProperty("x-data-freshness", out _));
         Assert.True(root.GetProperty("paths").TryGetProperty("/GetTaxRate", out _));
+        var getTaxRateResponses = root.GetProperty("paths")
+            .GetProperty("/GetTaxRate")
+            .GetProperty("get")
+            .GetProperty("responses");
+        Assert.True(getTaxRateResponses.TryGetProperty("503", out _));
     }
 
     [Fact]
@@ -179,6 +202,11 @@ public class StartupRouteTests
         Assert.Contains("Geocoding fallback", body);
         Assert.Contains("HTTP 503", body);
         Assert.Contains("quarterly", body);
+        Assert.Contains("MCP registration", body);
+        Assert.Contains("lookup_tax_rate", body);
+        Assert.Contains("HTTP SDK example", body);
+        Assert.Contains("/metrics", body);
+        Assert.Contains("Changelog metadata", body);
         Assert.Contains("/AddressRates.aspx", body);
     }
 
@@ -196,7 +224,7 @@ public class StartupRouteTests
                 var readmeBody = File.ReadAllText(readme);
                 var examplesBody = File.ReadAllText(examples);
 
-                Assert.Contains("Agent discovery:", readmeBody);
+                Assert.Contains("## Agent and API discovery", readmeBody);
                 Assert.Contains("actions/workflows/dotnet.yml/badge.svg", readmeBody);
                 Assert.Contains("## Address-to-tax-rate lookup", examplesBody);
                 Assert.Contains("## Batch lookup", examplesBody);
@@ -366,6 +394,65 @@ public class StartupRouteTests
 
         Assert.False(store.TryActivate(expired));
         Assert.Same(active, store.Current);
+    }
+
+    [Fact]
+    public void SnapshotStore_RejectsInvalidMetadataChecksum()
+    {
+        var store = new TaxDataSnapshotStore();
+        var first = new TaxRate("First", 42, 0.065, 0.019, 0, 0.084,
+            DateTime.UtcNow.Date.AddDays(-1),
+            DateTime.UtcNow.Date.AddDays(30));
+        var candidate = new TaxDataSnapshot(
+            new Dictionary<int, TaxRate>
+            {
+                [42] = first
+            }.ToFrozenDictionary(),
+            Array.Empty<ShortZip>().ToFrozenSet(),
+            Array.Empty<AddressRange>().ToFrozenSet(),
+            false,
+            new TaxSnapshotMetadata(
+                "Q42025",
+                "Q42025",
+                null,
+                null,
+                null,
+                DateTimeOffset.UtcNow,
+                new Dictionary<string, string> { ["rates.zip"] = "not-a-sha256" },
+                0));
+
+        Assert.False(store.TryActivate(candidate));
+        Assert.False(store.IsReady);
+    }
+
+    [Fact]
+    public void SnapshotStore_RejectsExpiredAndMalformedCandidates()
+    {
+        var store = new TaxDataSnapshotStore();
+        var expired = new TaxRate("Expired", 42, 0.065, 0.019, 0, 0.084,
+            DateTime.UtcNow.Date.AddDays(-60),
+            DateTime.UtcNow.Date.AddDays(-30));
+        var candidate = new TaxDataSnapshot(
+            new Dictionary<int, TaxRate> { [42] = expired }.ToFrozenDictionary(),
+            Array.Empty<ShortZip>().ToFrozenSet(),
+            Array.Empty<AddressRange>().ToFrozenSet());
+
+        Assert.False(store.TryActivate(candidate));
+        Assert.False(store.IsReady);
+
+        var malformed = expired with
+        {
+            EffectiveDate = DateTime.UtcNow.Date.AddDays(-1),
+            ExpirationDate = DateTime.UtcNow.Date.AddDays(30),
+            State = double.NaN
+        };
+        var malformedCandidate = new TaxDataSnapshot(
+            new Dictionary<int, TaxRate> { [42] = malformed }.ToFrozenDictionary(),
+            Array.Empty<ShortZip>().ToFrozenSet(),
+            Array.Empty<AddressRange>().ToFrozenSet());
+
+        Assert.False(store.TryActivate(malformedCandidate));
+        Assert.False(store.IsReady);
     }
 
     [Fact]

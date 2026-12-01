@@ -19,11 +19,31 @@ public sealed class SalesTaxMcpTools
 {
     private readonly TaxDataSnapshotStore _snapshotStore;
     private readonly AppSettings _settings;
+    private readonly SalesTax.Lookup.LookupCacheService _lookupCache;
+    private readonly SalesTax.Observability.SalesTaxMetrics _metrics;
 
     public SalesTaxMcpTools(TaxDataSnapshotStore snapshotStore, AppSettings settings)
+        : this(
+            snapshotStore,
+            settings,
+            new SalesTax.Lookup.LookupCacheService(
+                new Microsoft.Extensions.Caching.Memory.MemoryCache(
+                    new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions { SizeLimit = 100 }),
+                settings),
+            new SalesTax.Observability.SalesTaxMetrics())
+    {
+    }
+
+    public SalesTaxMcpTools(
+        TaxDataSnapshotStore snapshotStore,
+        AppSettings settings,
+        SalesTax.Lookup.LookupCacheService lookupCache,
+        SalesTax.Observability.SalesTaxMetrics metrics)
     {
         _snapshotStore = snapshotStore;
         _settings = settings;
+        _lookupCache = lookupCache;
+        _metrics = metrics;
     }
 
     [McpServerTool(Name = "lookup_tax_rate", Title = "Look up a Washington sales tax rate", UseStructuredContent = true, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -70,7 +90,11 @@ public sealed class SalesTaxMcpTools
             _settings,
             addr,
             city,
-            zip);
+            zip,
+            default,
+            _lookupCache,
+            _snapshotStore.Current,
+            _metrics);
 
         var actualResult = result.Result;
         var status = actualResult is IStatusCodeHttpResult statusResult

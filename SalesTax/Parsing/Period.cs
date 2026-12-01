@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace SalesTax.Parsing
 {
     /// <summary>
-    /// Tax periods in the files are represeted as quarters.
+    /// Tax periods in the files are represented as quarters.
     /// </summary>
     public class Period
     {
@@ -189,7 +189,7 @@ namespace SalesTax.Parsing
             {
                 return m_debugCurrentPeriod;
             }
-            return new Period(DateTime.Now);
+            return new Period(DateTime.UtcNow);
         }
 
         public static Period Parse(string periodYear)
