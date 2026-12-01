@@ -409,7 +409,7 @@ namespace SalesTax.Parsing
                 {
                     score += .25;
                 }
-                else if (canidate.PrefixDir.Lexum.IndexOf(tokenizer.PrefixDir.Lexum) > -1)
+                else if (canidate.PrefixDir.Lexum.IndexOf(tokenizer.PrefixDir.Lexum, StringComparison.Ordinal) > -1)
                 {
                     score += .05;
                 }
@@ -459,7 +459,7 @@ namespace SalesTax.Parsing
                 {
                     score += .25;
                 }
-                else if (canidate.SuffixDir.Lexum.IndexOf(tokenizer.SuffixDir.Lexum) > -1)
+                else if (canidate.SuffixDir.Lexum.IndexOf(tokenizer.SuffixDir.Lexum, StringComparison.Ordinal) > -1)
                 {
                     score += .05;
                 }

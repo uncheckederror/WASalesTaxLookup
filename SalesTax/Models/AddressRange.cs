@@ -1,4 +1,4 @@
-﻿namespace SalesTax.Models
+namespace SalesTax.Models
 {
 
     // https://dor.wa.gov/taxes-rates/datafield-descriptions
@@ -7,7 +7,7 @@
     {
         public string ToXML(int upperandlowerboundoverride = 0)
         {
-            if(upperandlowerboundoverride is not 0)
+            if (upperandlowerboundoverride is not 0)
             {
                 return $"<addressline code=\"{LocationCode}\" street=\"{Street.AsSpan()}\" househigh=\"{upperandlowerboundoverride}\" houselow=\"{upperandlowerboundoverride}\" evenodd=\"{OddOrEven}\" state=\"WA\" zip=\"{ZipCode.AsSpan()}\" plus4=\"{ZipCodePlus4.AsSpan()}\" period=\"{Period.AsSpan()}\" rta=\"{RTA}\" ptba=\"{PTBAName.AsSpan()}\" cez=\"{CEZName.AsSpan()}\" />";
             }
@@ -15,6 +15,6 @@
             {
                 return $"<addressline code=\"{LocationCode}\" street=\"{Street.AsSpan()}\" househigh=\"{AddressRangeUpperBound}\" houselow=\"{AddressRangeLowerBound}\" evenodd=\"{OddOrEven}\" state=\"WA\" zip=\"{ZipCode.AsSpan()}\" plus4=\"{ZipCodePlus4.AsSpan()}\" period=\"{Period.AsSpan()}\" rta=\"{RTA}\" ptba=\"{PTBAName.AsSpan()}\" cez=\"{CEZName.AsSpan()}\" />";
             }
-        } 
-   };
+        }
+    };
 }

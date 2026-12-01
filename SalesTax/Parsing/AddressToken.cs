@@ -175,15 +175,17 @@ namespace SalesTax.Parsing
 
         public void ToOrdinal()
         {
-            Lexum += Lexum.EndsWith("11") || Lexum.EndsWith("12") || Lexum.EndsWith("13")
+            Lexum += Lexum.EndsWith("11", StringComparison.Ordinal)
+                || Lexum.EndsWith("12", StringComparison.Ordinal)
+                || Lexum.EndsWith("13", StringComparison.Ordinal)
                 ? "TH"
                 : Lexum[^1] switch
-            {
-                '1' => "ST",
-                '2' => "ND",
-                '3' => "RD",
-                _ => "TH",
-            };
+                {
+                    '1' => "ST",
+                    '2' => "ND",
+                    '3' => "RD",
+                    _ => "TH",
+                };
             LexToken = LexTokenType.ADDRLEX_ORDINAL;
         }
     }

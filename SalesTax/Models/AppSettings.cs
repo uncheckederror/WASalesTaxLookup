@@ -1,4 +1,4 @@
-﻿namespace SalesTax.Models
+namespace SalesTax.Models
 {
     // Do to the way configuration binding works we can't make these classes readonly or into records.
     public class AppSettings

@@ -1,4 +1,4 @@
-.PHONY: restore build test live-test smoke container deploy-validate
+.PHONY: restore build test live-test verify smoke container deploy-validate
 
 restore:
 	dotnet restore WASalesTax.sln
@@ -11,6 +11,9 @@ test:
 
 live-test:
 	dotnet test WASalesTax.Tests/WASalesTax.Tests.csproj -c Release --no-build --filter "Category=Live"
+
+verify:
+	./scripts/validate.sh
 
 smoke:
 	./scripts/smoke-check.sh

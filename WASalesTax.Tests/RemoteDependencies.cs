@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 
 using Flurl.Http;
@@ -21,6 +21,7 @@ using Xunit;
 using Xunit.Abstractions;
 
 namespace WASalesTax.Tests;
+
 [Trait("Category", "Live")]
 public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
 {
@@ -319,7 +320,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
 
     private static LegacyContract ParseLegacyContract(string body)
     {
-        if (body.TrimStart().StartsWith("<", StringComparison.Ordinal))
+        if (body.TrimStart().StartsWith('<'))
         {
             var document = XDocument.Parse(body);
             var response = document.Root;
