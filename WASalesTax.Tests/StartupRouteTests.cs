@@ -161,6 +161,11 @@ public class StartupRouteTests
         Assert.True(root.GetProperty("info").TryGetProperty("x-rate-limit", out _));
         Assert.True(root.GetProperty("info").TryGetProperty("x-data-freshness", out _));
         Assert.True(root.GetProperty("paths").TryGetProperty("/GetTaxRate", out _));
+        var getTaxRateResponses = root.GetProperty("paths")
+            .GetProperty("/GetTaxRate")
+            .GetProperty("get")
+            .GetProperty("responses");
+        Assert.True(getTaxRateResponses.TryGetProperty("503", out _));
     }
 
     [Fact]

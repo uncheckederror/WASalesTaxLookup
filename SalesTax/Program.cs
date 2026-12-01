@@ -539,7 +539,8 @@ app.MapGet("/GetTaxRate",
         "**Example:** `/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501`")
     .Produces<TaxRate>(StatusCodes.Status200OK)
     .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
-    .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError);
+    .Produces<ProblemDetails>(StatusCodes.Status500InternalServerError)
+    .Produces<ProblemDetails>(StatusCodes.Status503ServiceUnavailable);
 
 if (typedConfig.EnableLegacy)
 {
