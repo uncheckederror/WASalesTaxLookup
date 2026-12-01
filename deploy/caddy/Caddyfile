@@ -6,6 +6,7 @@ salestax.example.com {
         X-Frame-Options "DENY"
         Referrer-Policy "no-referrer"
         Content-Security-Policy "default-src 'self'"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
     }
 
     reverse_proxy 127.0.0.1:5000 {

@@ -2,6 +2,7 @@ using Flurl.Http;
 
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.HttpOverrides;
 
 using SalesTax.Ingest;
 using SalesTax.Models;
@@ -55,6 +56,24 @@ if (!builder.Environment.IsEnvironment("Testing") &&
     throw new InvalidOperationException($"Invalid application configuration: {configurationError}");
 }
 builder.Services.AddSingleton(typedConfig);
+if (typedConfig.ForwardedHeaders.Enabled)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders =
+            ForwardedHeaders.XForwardedFor |
+            ForwardedHeaders.XForwardedProto |
+            ForwardedHeaders.XForwardedHost;
+        options.KnownProxies.Clear();
+        foreach (var proxy in typedConfig.ForwardedHeaders.KnownProxies)
+        {
+            if (System.Net.IPAddress.TryParse(proxy, out var address))
+            {
+                options.KnownProxies.Add(address);
+            }
+        }
+    });
+}
 
 builder.Services.AddProblemDetails();
 
@@ -148,6 +167,16 @@ builder.Services.AddHttpContextAccessor();
 
 // Cache the OpenAPI document per https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/aspnetcore-openapi?view=aspnetcore-9.0&tabs=visual-studio
 var app = builder.Build();
+
+if (typedConfig.ForwardedHeaders.Enabled)
+{
+    app.UseForwardedHeaders();
+}
+if (!builder.Environment.IsEnvironment("Development") &&
+    !builder.Environment.IsEnvironment("Testing"))
+{
+    app.UseHsts();
+}
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();

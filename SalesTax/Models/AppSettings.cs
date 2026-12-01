@@ -6,6 +6,7 @@
         public Connectionstrings ConnectionStrings { get; set; } = new();
         public bool EnableLegacy { get; set; } = false;
         public IngestSettings Ingest { get; set; } = new();
+        public ForwardedHeadersSettings ForwardedHeaders { get; set; } = new();
     }
 
     public class Connectionstrings
@@ -26,5 +27,11 @@
         public int RetryIntervalMinutes { get; set; } = 5;
         public int RetentionArchiveCount { get; set; } = 6;
         public long RetentionMaxBytes { get; set; } = 2L * 1024 * 1024 * 1024;
+    }
+
+    public class ForwardedHeadersSettings
+    {
+        public bool Enabled { get; set; } = false;
+        public string[] KnownProxies { get; set; } = [];
     }
 }

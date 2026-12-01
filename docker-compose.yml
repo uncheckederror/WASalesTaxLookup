@@ -20,8 +20,23 @@ services:
       Ingest__RetryIntervalMinutes: "${RetryIntervalMinutes:-5}"
       Ingest__RetentionArchiveCount: "${RetentionArchiveCount:-6}"
       Ingest__RetentionMaxBytes: "${RetentionMaxBytes:-2147483648}"
+      ForwardedHeaders__Enabled: "${ForwardedHeadersEnabled:-false}"
+      ForwardedHeaders__KnownProxies__0: "${ForwardedHeadersKnownProxy:-}"
     volumes:
       - salestax-cache:/app/cache
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "1G"
     restart: unless-stopped
 
 volumes:

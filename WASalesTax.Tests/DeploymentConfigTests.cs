@@ -64,6 +64,30 @@ public class DeploymentConfigTests
     }
 
     [Fact]
+    public void CacheRetentionHonorsArchiveCountAndByteLimit()
+    {
+        var tempDirectory = Path.Combine(Path.GetTempPath(), "salestax-retention-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        try
+        {
+            for (var index = 0; index < 4; index++)
+            {
+                File.WriteAllBytes(
+                    Path.Combine(tempDirectory, $"archive-{index}.zip"),
+                    new byte[128]);
+            }
+
+            SalesTax.Ingest.DataSource.ApplyCacheRetention(tempDirectory, 2, 1024);
+
+            Assert.Equal(2, Directory.GetFiles(tempDirectory, "*.zip").Length);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ComposePublishesOnlyLoopbackPort()
     {
         var root = FindRepositoryRoot();

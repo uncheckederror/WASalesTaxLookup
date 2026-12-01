@@ -47,6 +47,8 @@ public class AppSettingsTests
         Assert.Equal(3, settings.Ingest.StartupRetryAttempts);
         Assert.Equal(3, settings.Ingest.RecoveryRetryAttempts);
         Assert.Equal(5, settings.Ingest.RetryIntervalMinutes);
+        Assert.Equal(6, settings.Ingest.RetentionArchiveCount);
+        Assert.Equal(2L * 1024 * 1024 * 1024, settings.Ingest.RetentionMaxBytes);
     }
 
     [Fact]
@@ -57,7 +59,9 @@ public class AppSettingsTests
             {
                 ["Ingest:CacheDirectory"] = "/var/cache/salestax",
                 ["Ingest:RefreshIntervalHours"] = "6",
-                ["Ingest:UsePreIngestedArchives"] = "false"
+                ["Ingest:UsePreIngestedArchives"] = "false",
+                ["Ingest:RetentionArchiveCount"] = "12",
+                ["Ingest:RetentionMaxBytes"] = "1048576"
             })
             .Build();
         var settings = new AppSettings();
@@ -67,6 +71,8 @@ public class AppSettingsTests
         Assert.Equal("/var/cache/salestax", settings.Ingest.CacheDirectory);
         Assert.Equal(6, settings.Ingest.RefreshIntervalHours);
         Assert.False(settings.Ingest.UsePreIngestedArchives);
+        Assert.Equal(12, settings.Ingest.RetentionArchiveCount);
+        Assert.Equal(1048576, settings.Ingest.RetentionMaxBytes);
     }
 
     [Fact]
@@ -81,5 +87,23 @@ public class AppSettingsTests
 
         Assert.Equal(1, startupPlan.Attempts);
         Assert.Equal(1, startupPlan.IntervalMinutes);
+    }
+
+    [Fact]
+    public void ForwardedHeadersSettings_BindFromEnvironmentStyleKeys()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ForwardedHeaders:Enabled"] = "true",
+                ["ForwardedHeaders:KnownProxies:0"] = "127.0.0.1"
+            })
+            .Build();
+        var settings = new AppSettings();
+
+        configuration.Bind(settings);
+
+        Assert.True(settings.ForwardedHeaders.Enabled);
+        Assert.Equal(new[] { "127.0.0.1" }, settings.ForwardedHeaders.KnownProxies);
     }
 }

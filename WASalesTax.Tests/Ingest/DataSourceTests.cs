@@ -645,6 +645,29 @@ namespace WASalesTax.Tests.Ingest
         }
 
         [Fact]
+        public void ApplyCacheRetention_HonorsArchiveCountAndByteLimit()
+        {
+            var tempDirectory = Path.Combine(Path.GetTempPath(), "salestax-retention-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                for (var index = 0; index < 4; index++)
+                {
+                    var path = Path.Combine(tempDirectory, $"archive-{index}.zip");
+                    File.WriteAllBytes(path, new byte[128]);
+                }
+
+                DataSource.ApplyCacheRetention(tempDirectory, 2, 1024);
+
+                Assert.Equal(2, Directory.GetFiles(tempDirectory, "*.zip").Length);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+
+        [Fact]
         public async Task TryIngestTaxRatesAsync_FreshCacheDirectory_ReturnsCachedRates()
         {
             var tempDirectory = Path.Combine(Path.GetTempPath(), "salestax-cache-" + Guid.NewGuid().ToString("N"));

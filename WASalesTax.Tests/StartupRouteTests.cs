@@ -154,6 +154,21 @@ public class StartupRouteTests
             conflicting,
             new AppSettings(),
             out _));
+
+        var tempFile = Path.GetTempFileName();
+        try
+        {
+            var invalidCache = new AppSettings();
+            invalidCache.Ingest.CacheDirectory = tempFile;
+            Assert.False(StartupDefaults.ValidateConfiguration(
+                new ConfigurationBuilder().Build(),
+                invalidCache,
+                out _));
+        }
+        finally
+        {
+            File.Delete(tempFile);
+        }
     }
 
     [Fact]

@@ -103,17 +103,25 @@ namespace SalesTax.Ingest
                     : settings.Ingest.CacheDirectory;
                 var refreshIntervalHours = Math.Max(1, settings.Ingest.RefreshIntervalHours);
                 var usePreIngestedArchives = settings.Ingest.UsePreIngestedArchives;
+                var retentionArchiveCount = Math.Max(1, settings.Ingest.RetentionArchiveCount);
+                var retentionMaxBytes = Math.Max(
+                    1024 * 1024,
+                    settings.Ingest.RetentionMaxBytes);
 
                 var ratesUrl = await DataSource.GetTaxRatesURLAsync(
                     settings.ConnectionStrings.BaseDataUrl,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives);
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes);
                 var rates = await DataSource.TryIngestTaxRatesAsync(
                     ratesUrl,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives);
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes);
                 if (rates.Count == 0)
                 {
                     Log.Fatal("[Ingest] Tax rates dataset is empty.");
@@ -148,12 +156,16 @@ namespace SalesTax.Ingest
                     settings.ConnectionStrings.BaseDataUrl,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives);
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes);
                 var zips = await DataSource.TryIngestShortZipCodesAsync(
                     zipsUrl,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives);
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes);
                 if (zips.Count == 0)
                 {
                     Log.Fatal("[Ingest] Short ZIP dataset is empty.");
@@ -164,12 +176,16 @@ namespace SalesTax.Ingest
                     settings.ConnectionStrings.BaseDataUrl,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives);
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes);
                 var addresses = await DataSource.TryIngestAddressesAsync(
                     addressesUrl,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives);
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes);
                 if (addresses.Count == 0)
                 {
                     Log.Fatal("[Ingest] Address range dataset is empty.");
@@ -245,10 +261,11 @@ namespace SalesTax.Ingest
 
     public class DataSource
     {
-        private static void ApplyCacheRetention(string cacheDirectory)
+        public static void ApplyCacheRetention(
+            string cacheDirectory,
+            int retentionArchiveCount,
+            long retentionMaxBytes)
         {
-            const int retentionArchiveCount = 6;
-            const long retentionMaxBytes = 2L * 1024 * 1024 * 1024;
 
             var files = Directory.Exists(cacheDirectory)
                 ? Directory.GetFiles(cacheDirectory)
@@ -305,7 +322,9 @@ namespace SalesTax.Ingest
             string url,
             string? cacheDirectory,
             int refreshIntervalHours,
-            bool usePreIngestedArchives)
+            bool usePreIngestedArchives,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             if (string.IsNullOrWhiteSpace(cacheDirectory))
             {
@@ -348,7 +367,7 @@ namespace SalesTax.Ingest
                 catch
                 {
                 }
-                ApplyCacheRetention(cacheDirectory);
+                ApplyCacheRetention(cacheDirectory, retentionArchiveCount, retentionMaxBytes);
                 return cachePath;
             }
             catch
@@ -435,7 +454,9 @@ namespace SalesTax.Ingest
             string baseUrl,
             string? cacheDirectory = null,
             int refreshIntervalHours = 24,
-            bool usePreIngestedArchives = true)
+            bool usePreIngestedArchives = true,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -458,7 +479,9 @@ namespace SalesTax.Ingest
                         ratesUrl,
                         cacheDirectory,
                         refreshIntervalHours,
-                        usePreIngestedArchives);
+                        usePreIngestedArchives,
+                        retentionArchiveCount,
+                        retentionMaxBytes);
                     if (archivePath is null)
                     {
                         DeleteExistingDownload(ratesUrl);
@@ -495,7 +518,9 @@ namespace SalesTax.Ingest
             string baseUrl,
             string? cacheDirectory = null,
             int refreshIntervalHours = 24,
-            bool usePreIngestedArchives = true)
+            bool usePreIngestedArchives = true,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -516,7 +541,9 @@ namespace SalesTax.Ingest
                         zipUrl,
                         cacheDirectory,
                         refreshIntervalHours,
-                        usePreIngestedArchives);
+                        usePreIngestedArchives,
+                        retentionArchiveCount,
+                        retentionMaxBytes);
                     if (archivePath is null)
                     {
                         DeleteExistingDownload(zipUrl);
@@ -553,7 +580,9 @@ namespace SalesTax.Ingest
             string baseUrl,
             string? cacheDirectory = null,
             int refreshIntervalHours = 24,
-            bool usePreIngestedArchives = true)
+            bool usePreIngestedArchives = true,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -574,7 +603,9 @@ namespace SalesTax.Ingest
                         addressUrl,
                         cacheDirectory,
                         refreshIntervalHours,
-                        usePreIngestedArchives);
+                        usePreIngestedArchives,
+                        retentionArchiveCount,
+                        retentionMaxBytes);
                     if (archivePath is null)
                     {
                         DeleteExistingDownload(addressUrl);
@@ -611,7 +642,9 @@ namespace SalesTax.Ingest
             string url,
             string? cacheDirectory = null,
             int refreshIntervalHours = 24,
-            bool usePreIngestedArchives = true)
+            bool usePreIngestedArchives = true,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             // Were using a set here because the lookups occur on multiple keys, not just a single property that we can use to build a dictionary.
             List<AddressRange> addresses = [];
@@ -626,7 +659,9 @@ namespace SalesTax.Ingest
                     url,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives)
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes)
                     ?? await url.DownloadFileAsync(extractionDirectory);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
@@ -696,7 +731,9 @@ namespace SalesTax.Ingest
             string url,
             string? cacheDirectory = null,
             int refreshIntervalHours = 24,
-            bool usePreIngestedArchives = true)
+            bool usePreIngestedArchives = true,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             Dictionary<int, TaxRate> rates = [];
 
@@ -710,7 +747,9 @@ namespace SalesTax.Ingest
                     url,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives)
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes)
                     ?? await url.DownloadFileAsync(extractionDirectory);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
@@ -804,7 +843,9 @@ namespace SalesTax.Ingest
             string url,
             string? cacheDirectory = null,
             int refreshIntervalHours = 24,
-            bool usePreIngestedArchives = true)
+            bool usePreIngestedArchives = true,
+            int retentionArchiveCount = 6,
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
         {
             // Were using a set here because the lookups occur on multiple keys, not just a single property that we can use to build a dictionary.
             List<ShortZip> zips = [];
@@ -819,7 +860,9 @@ namespace SalesTax.Ingest
                     url,
                     cacheDirectory,
                     refreshIntervalHours,
-                    usePreIngestedArchives)
+                    usePreIngestedArchives,
+                    retentionArchiveCount,
+                    retentionMaxBytes)
                     ?? await url.DownloadFileAsync(extractionDirectory);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
