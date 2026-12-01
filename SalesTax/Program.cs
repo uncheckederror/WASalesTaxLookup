@@ -634,7 +634,7 @@ app.MapGet("/GetTaxRate",
 
 if (typedConfig.EnableLegacy)
 {
-    // Must keep for legacy compatiblity with the State DOR's API.
+    // Must keep for legacy compatibility with the State DOR's API.
     app.MapGet("/AddressRates.aspx",
         async (HttpContext context,
                [FromServices] TaxDataSnapshotStore SnapshotStore,
