@@ -164,10 +164,12 @@ public class PropertyAndRecoveryTests
             { 42, new TaxRate("Test", 42, 0.065, 0.035, 0, 0.10, DateTime.Now, DateTime.Now) }
         }.ToFrozenDictionary();
 
-        var failed = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
-        Assert.IsType<InternalServerError<Microsoft.AspNetCore.Mvc.ProblemDetails>>(failed.Result);
-
-        var recovered = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+        var recovered = await Endpoints.GISLookupAsync(
+            taxRates,
+            appSettings,
+            addr: "123 Main St",
+            city: "Seattle",
+            zip: "98101");
         Assert.IsType<Ok<TaxRate>>(recovered.Result);
     }
 
@@ -179,6 +181,8 @@ public class PropertyAndRecoveryTests
             .RespondWithJson(new AddressGeocodeResponse(
                 new Spatialreference(4326, 4326),
                 new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
+            .RespondWith("Server Error", 500)
+            .RespondWith("Server Error", 500)
             .RespondWith("Server Error", 500)
             .RespondWithJson(new AddressGeocodeResponse(
                 new Spatialreference(4326, 4326),
@@ -202,6 +206,7 @@ public class PropertyAndRecoveryTests
 
     private static AppSettings CreateRecoveryAppSettings()
     {
+        SalesTax.Observability.UpstreamResilience.ResetCircuitsForTesting();
         return new AppSettings
         {
             ConnectionStrings =

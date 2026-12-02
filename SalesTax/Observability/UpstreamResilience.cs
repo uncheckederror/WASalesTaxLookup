@@ -14,6 +14,11 @@ public sealed class UpstreamResilience
     private static readonly TimeSpan CircuitBreakDuration = TimeSpan.FromSeconds(30);
     private static readonly ConcurrentDictionary<string, CircuitState> Circuits = new(StringComparer.OrdinalIgnoreCase);
 
+    public static void ResetCircuitsForTesting()
+    {
+        Circuits.Clear();
+    }
+
     public static async Task<T> PostFormJsonAsync<T>(
         string baseUrl,
         IReadOnlyDictionary<string, string?> form,
@@ -81,6 +86,11 @@ public sealed class UpstreamResilience
             {
                 circuit.RecordFailure();
                 lastException = new TimeoutException("Upstream request timed out.");
+            }
+            catch (FlurlHttpException ex)
+            {
+                circuit.RecordFailure();
+                lastException = ex;
             }
             catch (HttpRequestException ex)
             {

@@ -368,6 +368,7 @@ namespace WASalesTax.Tests
 
         private static AppSettings CreateAppSettings()
         {
+            SalesTax.Observability.UpstreamResilience.ResetCircuitsForTesting();
             return new AppSettings
             {
                 ConnectionStrings =

@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SalesTax.Lookup;
 using SalesTax.Models;
 using Xunit;
 
@@ -67,6 +68,33 @@ public class StartupRouteTests
             "/GetTaxRate?streetAddress=6500%20Linderson%20Way&city=Olympia&zip=98501");
 
         Assert.NotEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501")]
+    [InlineData("/GetTaxRate?streetAddress=6500%20Linderson%20Way&city=Olympia&zip=98501")]
+    public async Task GetTaxRate_LindersonWay_FinalCacheState_Returns200(string path)
+    {
+        await using var factory = CreateFactory(true);
+        using var client = factory.CreateClient();
+        var snapshotStore = factory.Services.GetRequiredService<TaxDataSnapshotStore>();
+        var cache = factory.Services.GetRequiredService<LookupCacheService>();
+        var snapshot = snapshotStore.Current;
+        var rate = snapshot.TaxRates.Values.First();
+
+        cache.SetFinal(
+            "6500 Linderson Way",
+            "Olympia",
+            "98501",
+            DateOnly.FromDateTime(DateTime.UtcNow),
+            snapshot,
+            rate);
+
+        var response = await client.GetAsync(path);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("\"locationCode\"", body);
     }
 
     [Fact]
