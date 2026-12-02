@@ -23,6 +23,8 @@ jobs:
         run: dotnet restore && dotnet build -c Release --no-restore
       - name: Format gate
         run: dotnet format WASalesTax.sln --no-restore --verify-no-changes
+      - name: Vulnerability audit
+        run: dotnet list WASalesTax.sln package --vulnerable --include-transitive
       - name: Deterministic tests
         run: dotnet test WASalesTax.Tests/WASalesTax.Tests.csproj -c Release --no-build --filter "Category!=Live"
       - name: Publish Linux
@@ -61,7 +63,8 @@ jobs:
         run: |
           docker run -d --name salestax-smoke -p 127.0.0.1:5100:5000 salestax:release-smoke
           for attempt in 1 2 3 4 5 6; do
-            if curl -fsS http://127.0.0.1:5100/health/live >/dev/null; then
+            if curl -fsS --max-time 10 http://127.0.0.1:5100/health/live >/dev/null &&
+               curl -fsS --max-time 30 http://127.0.0.1:5100/health/ready >/dev/null; then
               docker rm -f salestax-smoke
               exit 0
             fi

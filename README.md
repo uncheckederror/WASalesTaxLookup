@@ -1,6 +1,6 @@
 # WASalesTaxLookup
 
-WASalesTaxLookup is a .NET 11 web API for looking up Washington State sales tax rates for addresses and ZIP codes. It provides a modern JSON endpoint, compatibility endpoints for existing DOR integrations, interactive API documentation, and machine-readable discovery for agents and MCP clients.
+WASalesTaxLookup is a .NET 11 and ASP.NET Core 11 web API for looking up Washington State sales tax rates for addresses and ZIP codes. It provides a modern JSON endpoint, a deprecated DOR-style compatibility route, interactive API documentation, OpenTelemetry observability, and machine-readable discovery for MCP clients.
 
 [![.NET](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml/badge.svg)](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml)
 [![License](https://img.shields.io/github/license/uncheckederror/WASalesTaxLookup)](LICENSE)
@@ -54,7 +54,28 @@ Reloads use:
 - `Ingest__RetryIntervalMinutes` for retry spacing.
 - Atomic snapshot activation after archive, quarter, effective-date, checksum, and required-dataset validation.
 
-A failed or invalid reload preserves the last valid active snapshot. Restarting or redeploying is not required for scheduled refreshes.
+A failed or invalid reload preserves the last valid active snapshot, so scheduled refreshes do not require a service restart.
+
+## .NET 11 runtime
+
+The application and test projects target `net11.0`. Runtime Async V2 is enabled centrally with:
+
+```xml
+<Features>runtime-async=on</Features>
+```
+
+No preview feature flag is required. Async HTTP, ingestion, reload, archive extraction, and file operations preserve cancellation and keep atomic snapshot activation on the existing fail-safe path.
+
+## Resilience and observability
+
+Geocoding and LOCODE calls use the named `SalesTax.Upstream` `HttpClient` with the Microsoft standard resilience handler for bounded total and attempt timeouts, retries, and circuit-break duration. The application exposes:
+
+- structured and source-context JSON for the real API surfaces
+- `/metrics` Prometheus-format counters
+- OpenTelemetry ASP.NET, HttpClient, runtime, application, and memory-cache instrumentation
+- `X-Correlation-ID` propagation and distributed tracing activities
+
+Source-generated JSON is intentionally limited to `TaxRate`; benchmark evidence did not justify broader source contexts.
 
 ## Quick start
 
@@ -111,6 +132,20 @@ Malformed input, not-ready responses, upstream failures, and not-found responses
 - [Fixture boundaries](docs/FIXTURES.md)
 - [Edit boundaries](docs/EDIT_BOUNDARIES.md)
 - [Contributing](CONTRIBUTING.md)
+
+## Validation
+
+```powershell
+dotnet restore WASalesTax.sln
+dotnet format WASalesTax.sln --verify-no-changes --no-restore
+dotnet build WASalesTax.sln -c Release --no-restore
+dotnet test WASalesTax.Tests/WASalesTax.Tests.csproj -c Release --no-build --filter "Category!=Live"
+dotnet test WASalesTax.Tests/WASalesTax.Tests.csproj -c Release --no-build --filter "Category=Live"
+dotnet list WASalesTax.sln package --vulnerable --include-transitive
+dotnet publish SalesTax/SalesTax.csproj -c Release --no-restore -o TestResults/publish /p:UseAppHost=false
+```
+
+The deterministic suite is `Category!=Live`; state-API compatibility is `Category=Live`. Live tests call Washington State DOR, geocoding, LOCODE, and archive endpoints and retry upstream outage cases once where the workflow does so. CI also validates Docker Compose, builds and smoke-tests liveness/readiness, and performs a NuGet vulnerability gate before publishing.
 
 ## DOR source
 

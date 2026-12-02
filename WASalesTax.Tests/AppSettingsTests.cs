@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Moq;
 using SalesTax.Ingest;
 using SalesTax.Models;
 using Xunit;
@@ -105,5 +108,55 @@ public class AppSettingsTests
 
         Assert.True(settings.ForwardedHeaders.Enabled);
         Assert.Equal(new[] { "127.0.0.1" }, settings.ForwardedHeaders.KnownProxies);
+    }
+
+    [Fact]
+    public void AppSettingsValidator_RejectsInvalidConfigurationWithDiagnostic()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        var environment = new Mock<IHostEnvironment>();
+        environment.SetupGet(value => value.EnvironmentName).Returns("Production");
+        var settings = new AppSettings();
+        settings.Ingest.RefreshIntervalHours = 0;
+
+        var result = new AppSettingsValidator(configuration, environment.Object)
+            .Validate(null, settings);
+
+        Assert.True(result.Failed);
+        Assert.Contains(
+            result.Failures,
+            failure => failure.Contains(
+                "Ingest.RefreshIntervalHours must be between 1 and 168.",
+                StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AppSettingsValidator_AllowsTestingEnvironment()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        var environment = new Mock<IHostEnvironment>();
+        environment.SetupGet(value => value.EnvironmentName).Returns("Testing");
+
+        var result = new AppSettingsValidator(configuration, environment.Object)
+            .Validate(null, new AppSettings());
+
+        Assert.False(result.Failed);
+    }
+
+    [Fact]
+    public void AppSettingsConfigureOptions_NormalizesCacheLimits()
+    {
+        var settings = new AppSettings();
+        settings.LookupCache.GeocodingTtlSeconds = 1;
+        settings.LookupCache.LocodeTtlSeconds = 10000;
+        settings.LookupCache.FinalLookupTtlSeconds = -1;
+        settings.LookupCache.MaxEntries = 1;
+
+        new AppSettingsConfigureOptions().PostConfigure(null, settings);
+
+        Assert.Equal(30, settings.LookupCache.GeocodingTtlSeconds);
+        Assert.Equal(3600, settings.LookupCache.LocodeTtlSeconds);
+        Assert.Equal(30, settings.LookupCache.FinalLookupTtlSeconds);
+        Assert.Equal(100, settings.LookupCache.MaxEntries);
     }
 }

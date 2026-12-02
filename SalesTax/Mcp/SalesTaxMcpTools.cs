@@ -21,6 +21,7 @@ public sealed class SalesTaxMcpTools
     private readonly AppSettings _settings;
     private readonly SalesTax.Lookup.LookupCacheService _lookupCache;
     private readonly SalesTax.Observability.SalesTaxMetrics _metrics;
+    private readonly IHttpClientFactory? _httpClientFactory;
 
     public SalesTaxMcpTools(TaxDataSnapshotStore snapshotStore, AppSettings settings)
         : this(
@@ -38,12 +39,14 @@ public sealed class SalesTaxMcpTools
         TaxDataSnapshotStore snapshotStore,
         AppSettings settings,
         SalesTax.Lookup.LookupCacheService lookupCache,
-        SalesTax.Observability.SalesTaxMetrics metrics)
+        SalesTax.Observability.SalesTaxMetrics metrics,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _snapshotStore = snapshotStore;
         _settings = settings;
         _lookupCache = lookupCache;
         _metrics = metrics;
+        _httpClientFactory = httpClientFactory;
     }
 
     [McpServerTool(Name = "lookup_tax_rate", Title = "Look up a Washington sales tax rate", UseStructuredContent = true, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = true)]
@@ -58,8 +61,10 @@ public sealed class SalesTaxMcpTools
         string city = "",
         [Description("5-digit ZIP code. Optional when city is provided. Example: 98501."),
          RegularExpression(@"^\d{5}$")]
-        string zip = "")
+        string zip = "",
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(addr))
         {
             return Error("invalid_input", "Street address is required.");
@@ -91,10 +96,11 @@ public sealed class SalesTaxMcpTools
             addr,
             city,
             zip,
-            default,
+            cancellationToken,
             _lookupCache,
             _snapshotStore.Current,
-            _metrics);
+            _metrics,
+            _httpClientFactory);
 
         var actualResult = result.Result;
         var status = actualResult is IStatusCodeHttpResult statusResult
@@ -141,8 +147,10 @@ public sealed class SalesTaxMcpTools
         string city = "",
         [Description("5-digit, 9-digit, or 10-character ZIP, including an optional hyphen."),
          MaxLength(10)]
-        string zip = "")
+        string zip = "",
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (_settings.EnableLegacy is false)
         {
             return Error("legacy_disabled", "The legacy AddressRates.aspx compatibility endpoint is disabled.");
@@ -167,9 +175,19 @@ public sealed class SalesTaxMcpTools
         var context = new DefaultHttpContext();
         context.Request.QueryString = QueryString.Empty;
         context.Response.Body = stream;
+        context.RequestAborted = cancellationToken;
 
         var snapshot = _snapshotStore.Current;
-        await Endpoints.LegacyLookupAsync(context, snapshot.TaxRates, snapshot.ZipCodes, snapshot.AddressRanges, output, addr, city, zip);
+        await Endpoints.LegacyLookupAsync(
+            context,
+            snapshot.TaxRates,
+            snapshot.ZipCodes,
+            snapshot.AddressRanges,
+            output,
+            addr,
+            city,
+            zip,
+            cancellationToken);
 
         stream.Position = 0;
         using var reader = new StreamReader(stream);
@@ -237,8 +255,19 @@ public sealed class SalesTaxMcpTools
 
     private static CallToolResult Success(object value)
     {
-        var json = JsonSerializer.SerializeToNode(value, value.GetType()) as JsonObject
-            ?? new JsonObject();
+        JsonObject json;
+        if (value is TaxRate taxRate)
+        {
+            json = JsonSerializer.SerializeToNode(
+                taxRate,
+                SalesTaxJsonContext.Default.TaxRate) as JsonObject
+                ?? new JsonObject();
+        }
+        else
+        {
+            json = JsonSerializer.SerializeToNode(value, value.GetType()) as JsonObject
+                ?? new JsonObject();
+        }
         using var jsonDocument = JsonDocument.Parse(json.ToJsonString());
         var structuredContent = jsonDocument.RootElement.Clone();
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Frozen;
+using System.Linq;
 using System.Threading.Tasks;
 using Flurl.Http.Testing;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -13,6 +14,34 @@ namespace WASalesTax.Tests;
 
 public class PropertyAndRecoveryTests
 {
+    [Fact]
+    public async Task TaxDataSnapshotStore_ConcurrentActivationsRemainAtomic()
+    {
+        var store = new TaxDataSnapshotStore();
+        var rate = new TaxRate("Test", 42, 0.065, 0.019, 0.0, 0.084,
+            DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1));
+        var snapshot = new TaxDataSnapshot(
+            new Dictionary<int, TaxRate> { [42] = rate }.ToFrozenDictionary(),
+            Array.Empty<ShortZip>().ToFrozenSet(),
+            Array.Empty<AddressRange>().ToFrozenSet(),
+            false,
+            new TaxSnapshotMetadata(
+                "Q42026",
+                "Q42026",
+                null,
+                null,
+                null,
+                DateTimeOffset.UtcNow));
+
+        var results = await Task.WhenAll(
+            Enumerable.Range(0, 32)
+                .Select(_ => Task.Run(() => store.TryActivate(snapshot))));
+
+        Assert.All(results, Assert.True);
+        Assert.True(store.IsReady);
+        Assert.Equal(snapshot, store.Current);
+    }
+
     [Fact]
     public void AddressLexParser_PropertyMatrix_RemainsSafeAndFinite()
     {
@@ -111,12 +140,7 @@ public class PropertyAndRecoveryTests
             using var httpTest = new HttpTest();
             httpTest.RespondWith("Server Error", 500);
 
-            var result = await Endpoints.GISLookupAsync(
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                CreateRecoveryAppSettings(),
-                addr: "123 Main St",
-                city: "Seattle",
-                zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), CreateRecoveryAppSettings(), addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.IsType<InternalServerError<Microsoft.AspNetCore.Mvc.ProblemDetails>>(result.Result);
         }
@@ -134,12 +158,7 @@ public class PropertyAndRecoveryTests
                     new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
                 .RespondWith("Server Error", 500);
 
-            var result = await Endpoints.GISLookupAsync(
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                CreateRecoveryAppSettings(),
-                addr: "123 Main St",
-                city: "Seattle",
-                zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), CreateRecoveryAppSettings(), addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.IsType<InternalServerError<Microsoft.AspNetCore.Mvc.ProblemDetails>>(result.Result);
         }
@@ -164,12 +183,7 @@ public class PropertyAndRecoveryTests
             { 42, new TaxRate("Test", 42, 0.065, 0.035, 0, 0.10, DateTime.Now, DateTime.Now) }
         }.ToFrozenDictionary();
 
-        var recovered = await Endpoints.GISLookupAsync(
-            taxRates,
-            appSettings,
-            addr: "123 Main St",
-            city: "Seattle",
-            zip: "98101");
+        var recovered = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
         Assert.IsType<Ok<TaxRate>>(recovered.Result);
     }
 
@@ -197,10 +211,10 @@ public class PropertyAndRecoveryTests
             { 42, new TaxRate("Test", 42, 0.065, 0.035, 0, 0.10, DateTime.Now, DateTime.Now) }
         }.ToFrozenDictionary();
 
-        var failed = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+        var failed = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
         Assert.IsType<InternalServerError<Microsoft.AspNetCore.Mvc.ProblemDetails>>(failed.Result);
 
-        var recovered = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+        var recovered = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
         Assert.IsType<Ok<TaxRate>>(recovered.Result);
     }
 

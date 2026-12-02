@@ -6,6 +6,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 
 using SalesTax.Mcp;
@@ -19,6 +21,45 @@ namespace WASalesTax.Tests;
 
 public class McpToolsTests
 {
+    [Fact]
+    public async Task LookupTaxRate_CancellationTokenCanceled_ThrowsOperationCanceled()
+    {
+        var store = new TaxDataSnapshotStore();
+        var tools = new SalesTaxMcpTools(store, new AppSettings());
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => tools.LookupTaxRate(
+                "6500 Linderson Way",
+                "Olympia",
+                "98501",
+                cancellation.Token));
+    }
+
+    [Fact]
+    public void TaxRate_SourceAndReflectionJson_AreEquivalent()
+    {
+        var rate = new TaxRate(
+            "Olympia",
+            42,
+            0.065,
+            0.019,
+            0.0,
+            0.084,
+            new DateTime(2024, 1, 1),
+            new DateTime(2100, 12, 31));
+
+        var reflection = JsonSerializer.SerializeToNode(rate);
+        var source = JsonSerializer.SerializeToNode(
+            rate,
+            SalesTaxJsonContext.Default.TaxRate);
+
+        Assert.True(JsonNode.DeepEquals(reflection, source));
+        Assert.Equal("Olympia", source?["Name"]?.GetValue<string>());
+        Assert.Equal(42, source?["LocationCode"]?.GetValue<int>());
+    }
+
     [Fact]
     public void ToolDiscovery_AdvertisesNamesDescriptionsAndConstraints()
     {
@@ -96,7 +137,7 @@ public class McpToolsTests
         var store = CreateReadyStore();
         var tools = new SalesTaxMcpTools(store, new AppSettings());
 
-        var result = await tools.LookupTaxRate("   ");
+        var result = await tools.LookupTaxRate("   ", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         using var document = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
@@ -109,7 +150,7 @@ public class McpToolsTests
         var store = CreateReadyStore();
         var tools = new SalesTaxMcpTools(store, new AppSettings());
 
-        var result = await tools.LookupTaxRate("6500 Linderson Way", "Olympia", "985");
+        var result = await tools.LookupTaxRate("6500 Linderson Way", "Olympia", "985", TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         using var document = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
@@ -123,7 +164,7 @@ public class McpToolsTests
         var settings = new AppSettings { EnableLegacy = false };
         var tools = new SalesTaxMcpTools(store, settings);
 
-        var result = await tools.LookupLegacyAddressRates("text", "6500 Linderson Way", "Olympia", "98501");
+        var result = await tools.LookupLegacyAddressRates("text", "6500 Linderson Way", "Olympia", "98501", TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         using var document = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
@@ -137,7 +178,7 @@ public class McpToolsTests
         var settings = new AppSettings { EnableLegacy = true };
         var tools = new SalesTaxMcpTools(store, settings);
 
-        var result = await tools.LookupLegacyAddressRates("text", "6500 Linderson Way", "Olympia", "98501");
+        var result = await tools.LookupLegacyAddressRates("text", "6500 Linderson Way", "Olympia", "98501", TestContext.Current.CancellationToken);
 
         Assert.False(result.IsError);
         using var document = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());
@@ -154,7 +195,7 @@ public class McpToolsTests
         var store = new TaxDataSnapshotStore();
         var tools = new SalesTaxMcpTools(store, new AppSettings());
 
-        var result = await tools.LookupTaxRate("6500 Linderson Way", "Olympia", "98501");
+        var result = await tools.LookupTaxRate("6500 Linderson Way", "Olympia", "98501", TestContext.Current.CancellationToken);
 
         Assert.True(result.IsError);
         using var document = JsonDocument.Parse(result.StructuredContent!.Value.GetRawText());

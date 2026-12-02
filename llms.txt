@@ -33,6 +33,16 @@ There is no server-side batch endpoint. Issue one public HTTP request per addres
 - OpenAPI: JSON
 - Legacy /AddressRates.aspx: XML when output=xml or text/HTML otherwise
 
+## Runtime and implementation
+
+- Target framework: net11.0
+- Runtime Async V2: enabled with <Features>runtime-async=on</Features> in Directory.Build.props
+- No EnablePreviewFeatures requirement or preview flag
+- Upstream HTTP: named SalesTax.Upstream HttpClient with standard resilience
+- Cancellation: MCP, HTTP, upstream, reload, cache, and archive operations
+- Observability: custom /metrics plus OpenTelemetry ASP.NET, HttpClient, runtime, activity, and memory-cache instrumentation
+- TaxRate HTTP/MCP serialization: narrow source-generated JsonSerializerContext
+
 ## Malformed input
 
 Malformed or blank addr: HTTP 400; MCP tool isError=true with invalid_input.
@@ -53,6 +63,8 @@ quarterly tax archives are reloaded with bounded retries. A valid last snapshot 
 The service may download and refresh state data on startup and periodically for the active quarter.
 
 ## Deprecation
+
+/AddressRates.aspx remains available as a deprecated compatibility route only when EnableLegacy is true (default). Use /GetTaxRate for new integrations.
 
 ## MCP registration
 

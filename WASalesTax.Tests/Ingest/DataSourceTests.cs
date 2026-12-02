@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Globalization;
 using System.Linq;
 using Flurl.Http.Testing;
@@ -16,6 +17,21 @@ namespace WASalesTax.Tests.Ingest
 {
     public class DataSourceTests
     {
+        [Fact]
+        public async Task LoadAsync_CanceledToken_ThrowsOperationCanceled()
+        {
+            var ingestor = new TaxDataSnapshotIngestor();
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => ingestor.LoadAsync(
+                    new AppSettings(),
+                    maxAttempts: 1,
+                    retryIntervalMinutes: 1,
+                    cancellationToken: cancellation.Token));
+        }
+
         private static string DateString(DateTime date)
         {
             return date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
@@ -34,7 +50,7 @@ namespace WASalesTax.Tests.Ingest
             var expected = $"{baseUrl}{dateSegment}{rateBaseFile}.zip";
 
             // Act
-            var result = await DataSource.GetTaxRatesURLAsync(baseUrl);
+            var result = await DataSource.GetTaxRatesURLAsync(baseUrl, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Equal(expected, result);
@@ -53,7 +69,7 @@ namespace WASalesTax.Tests.Ingest
             var expected = $"{baseUrl}{dateSegment}{zipBaseFile}.zip";
 
             // Act
-            var result = await DataSource.GetZipsURLAsync(baseUrl);
+            var result = await DataSource.GetZipsURLAsync(baseUrl, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Equal(expected, result);
@@ -72,7 +88,7 @@ namespace WASalesTax.Tests.Ingest
             var expected = $"{baseUrl}{dateSegment}{stateFile}.zip";
 
             // Act
-            var result = await DataSource.GetAddressesURLAsync(baseUrl);
+            var result = await DataSource.GetAddressesURLAsync(baseUrl, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Equal(expected, result);
@@ -86,7 +102,7 @@ namespace WASalesTax.Tests.Ingest
             var badUrl = "http://127.0.0.1:9/nonexistent.zip"; // port 9 is typically closed
 
             // Act
-            var result = await DataSource.TryIngestAddressesAsync(badUrl);
+            var result = await DataSource.TryIngestAddressesAsync(badUrl, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.NotNull(result);
@@ -100,7 +116,7 @@ namespace WASalesTax.Tests.Ingest
             var badUrl = "http://127.0.0.1:9/nonexistent.zip";
 
             // Act
-            var result = await DataSource.TryIngestTaxRatesAsync(badUrl);
+            var result = await DataSource.TryIngestTaxRatesAsync(badUrl, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.NotNull(result);
@@ -207,7 +223,7 @@ namespace WASalesTax.Tests.Ingest
             var url = server.BaseUrl + "/zips.zip";
 
             // Act
-            var result = await DataSource.TryIngestShortZipCodesAsync(url);
+            var result = await DataSource.TryIngestShortZipCodesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.NotNull(result);
@@ -232,7 +248,7 @@ namespace WASalesTax.Tests.Ingest
             var badUrl = "http://127.0.0.1:9/nonexistent.zip";
 
             // Act
-            var result = await DataSource.TryIngestShortZipCodesAsync(badUrl);
+            var result = await DataSource.TryIngestShortZipCodesAsync(badUrl, cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.NotNull(result);
@@ -246,7 +262,48 @@ namespace WASalesTax.Tests.Ingest
             using var server = new SimpleHttpFileServer(CreateZipBytes("../outside.csv", csvContent));
             var url = server.BaseUrl + "/zips.zip";
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(url);
+            var result = await DataSource.TryIngestShortZipCodesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestAddressesAsync_ArchiveContainsDuplicateEntries_ReturnsEmptySet()
+        {
+            using var ms = new MemoryStream();
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            {
+                var first = archive.CreateEntry("addresses.txt");
+                using (var stream = first.Open())
+                {
+                    stream.Write(Encoding.UTF8.GetBytes("ADDR_LOW,ADDR_HIGH\n1,999\n"));
+                }
+                var second = archive.CreateEntry("addresses.txt");
+                using (var stream = second.Open())
+                {
+                    stream.Write(Encoding.UTF8.GetBytes("ADDR_LOW,ADDR_HIGH\n1000,1999\n"));
+                }
+            }
+            ms.Position = 0;
+            using var server = new SimpleHttpFileServer(ms.ToArray());
+
+            var result = await DataSource.TryIngestAddressesAsync(
+                server.BaseUrl + "/addresses.zip",
+                cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Empty(result);
+        }
+
+        [Fact]
+        public async Task TryIngestAddressesAsync_ArchiveBombCompressionRatio_ReturnsEmptySet()
+        {
+            var repeated = new string('0', 2 * 1024 * 1024);
+            using var server = new SimpleHttpFileServer(
+                CreateZipBytes("addresses.txt", repeated));
+
+            var result = await DataSource.TryIngestAddressesAsync(
+                server.BaseUrl + "/addresses.zip",
+                cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -260,7 +317,7 @@ namespace WASalesTax.Tests.Ingest
             using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
             var url = server.BaseUrl + "/rates.zip";
 
-            var result = await DataSource.TryIngestTaxRatesAsync(url);
+            var result = await DataSource.TryIngestTaxRatesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(result.TryGetValue(42, out var rate));
             Assert.Equal("Seattle", rate.Name);
@@ -277,7 +334,7 @@ namespace WASalesTax.Tests.Ingest
             using var server = new SimpleHttpFileServer(CreateZipBytes("addresses.txt", csvContent));
             var url = server.BaseUrl + "/addresses.zip";
 
-            var result = await DataSource.TryIngestAddressesAsync(url);
+            var result = await DataSource.TryIngestAddressesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
             var range = Assert.Single(result);
             Assert.Equal("MAIN", range.Street);
@@ -293,7 +350,7 @@ namespace WASalesTax.Tests.Ingest
             httpTest.RespondWith("Not Found", 404);
 
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => DataSource.GetTaxRatesURLAsync("https://missing.test"));
+                () => DataSource.GetTaxRatesURLAsync("https://missing.test", cancellationToken: TestContext.Current.CancellationToken));
 
             Assert.True(httpTest.CallLog.Count <= 24);
         }
@@ -305,7 +362,7 @@ namespace WASalesTax.Tests.Ingest
             httpTest.RespondWith("Not Found", 404);
 
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => DataSource.GetZipsURLAsync("https://missing.test"));
+                () => DataSource.GetZipsURLAsync("https://missing.test", cancellationToken: TestContext.Current.CancellationToken));
 
             Assert.True(httpTest.CallLog.Count <= 24);
         }
@@ -317,7 +374,7 @@ namespace WASalesTax.Tests.Ingest
             httpTest.RespondWith("Not Found", 404);
 
             await Assert.ThrowsAsync<InvalidOperationException>(
-                () => DataSource.GetAddressesURLAsync("https://missing.test"));
+                () => DataSource.GetAddressesURLAsync("https://missing.test", cancellationToken: TestContext.Current.CancellationToken));
 
             Assert.True(httpTest.CallLog.Count <= 24);
         }
@@ -330,7 +387,7 @@ namespace WASalesTax.Tests.Ingest
                 $"Seattle,42,0.065,0.035,0.0,0.10,not-a-date,{DateString(DateTime.Now.AddYears(1))}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -341,7 +398,7 @@ namespace WASalesTax.Tests.Ingest
             var csvContent = "ADDR_LOW,ADDR_HIGH\n1,999\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("addresses.txt", csvContent));
 
-            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/addresses.zip");
+            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/addresses.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -351,7 +408,7 @@ namespace WASalesTax.Tests.Ingest
         {
             using var server = new SimpleHttpFileServer(CreateZipBytes("malformed_zips.csv", "98101,foo\n"));
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/zips.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/zips.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -365,7 +422,7 @@ namespace WASalesTax.Tests.Ingest
                 $"Seattle,51,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(1))},{DateString(DateTime.Now.AddYears(-1))}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("rates.csv", csvContent));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/rates.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -376,7 +433,7 @@ namespace WASalesTax.Tests.Ingest
             var csvContent = "98101,foo,bar,50\n98101,baz,qux,51\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("conflicting-zips.csv", csvContent));
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/conflicting-zips.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(result.TryGetValue(new ShortZip("98101", 50), out _));
             Assert.False(result.TryGetValue(new ShortZip("98101", 51), out _));
@@ -388,7 +445,7 @@ namespace WASalesTax.Tests.Ingest
             var csvContent = "98101,foo,bar,50\n98101,baz,qux,50\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("duplicate-mapping-zips.csv", csvContent));
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/duplicate-mapping-zips.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/duplicate-mapping-zips.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Single(result);
         }
@@ -399,7 +456,7 @@ namespace WASalesTax.Tests.Ingest
             var csvContent = "98101,foo,bar,0\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("malformed-location-zips.csv", csvContent));
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/malformed-location-zips.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/malformed-location-zips.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -412,7 +469,7 @@ namespace WASalesTax.Tests.Ingest
                 "1,100,E,,98101,,Q1,50,N,PTBA,CEZ\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("blank-addresses.txt", csvContent));
 
-            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/blank-addresses.zip");
+            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/blank-addresses.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -427,7 +484,7 @@ namespace WASalesTax.Tests.Ingest
             ms.Position = 0;
             using var server = new SimpleHttpFileServer(ms.ToArray());
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/empty.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/empty.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -453,7 +510,7 @@ namespace WASalesTax.Tests.Ingest
             ms.Position = 0;
             using var server = new SimpleHttpFileServer(ms.ToArray());
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/multiple.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/multiple.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Single(result);
             Assert.Equal("98101", Assert.Single(result).Zip);
@@ -466,7 +523,7 @@ namespace WASalesTax.Tests.Ingest
             var csvContent = "98101,foo,bar,not-an-int\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("invalid_location_zips.csv", csvContent));
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/invalid_location.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/invalid_location.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -480,7 +537,7 @@ namespace WASalesTax.Tests.Ingest
                 .RespondWith("zip", 200);
 
             var period = new Period(DateTime.Now);
-            var result = await DataSource.GetZipsURLAsync("https://missing.test/");
+            var result = await DataSource.GetZipsURLAsync("https://missing.test/", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Contains($"Zip4Q{period.PeriodNumber}{period.Year.ToString()[2..]}C", result);
             Assert.True(httpTest.CallLog.Count >= 2);
@@ -495,7 +552,7 @@ namespace WASalesTax.Tests.Ingest
                 .RespondWith("addresses", 200);
 
             var period = new Period(DateTime.Now);
-            var result = await DataSource.GetAddressesURLAsync("https://missing.test/");
+            var result = await DataSource.GetAddressesURLAsync("https://missing.test/", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Contains($"State_{period.Year.ToString()[2..]}Q{period.PeriodNumber}", result);
             Assert.True(httpTest.CallLog.Count >= 2);
@@ -509,7 +566,7 @@ namespace WASalesTax.Tests.Ingest
                 $"Séattle,43,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("utf8_rates.csv", csvContent));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/utf8_rates.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/utf8_rates.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(result.TryGetValue(43, out var rate));
             Assert.Equal("Séattle", rate.Name);
@@ -524,7 +581,7 @@ namespace WASalesTax.Tests.Ingest
                 $"Seattle,44,0.065,0.035,0.0,0.10,{DateTime.Now.AddDays(-30):yyyyMMdd},{DateTime.Now.AddDays(30):yyyyMMdd}\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("dated_duplicate_rates.csv", csvContent));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/dated_duplicate_rates.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/dated_duplicate_rates.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(result.TryGetValue(44, out var rate));
             Assert.Equal("Seattle", rate.Name);
@@ -540,7 +597,7 @@ namespace WASalesTax.Tests.Ingest
                 "101,200,O,SECOND,98102,1234,Q1,46,N,PTBA,CEZ\n";
             using var server = new SimpleHttpFileServer(CreateZipBytes("layout_addresses.txt", csvContent));
 
-            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/layout_addresses.zip");
+            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/layout_addresses.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Equal(2, result.Count);
         }
@@ -560,7 +617,7 @@ namespace WASalesTax.Tests.Ingest
             {
                 EnableLegacy = false,
                 ConnectionStrings = { BaseDataUrl = server.BaseUrl }
-            });
+            }, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.NotNull(snapshot);
             Assert.True(snapshot.TaxRates.TryGetValue(49, out _));
@@ -598,7 +655,7 @@ namespace WASalesTax.Tests.Ingest
             {
                 EnableLegacy = true,
                 ConnectionStrings = { BaseDataUrl = server.BaseUrl }
-            });
+            }, cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Null(snapshot);
         }
@@ -611,7 +668,7 @@ namespace WASalesTax.Tests.Ingest
                 $"Seattle,47,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
             using (var firstServer = new SimpleHttpFileServer(CreateZipBytes("stale_recovery_rates.csv", validCsv)))
             {
-                var first = await DataSource.TryIngestTaxRatesAsync(firstServer.BaseUrl + "/stale_recovery_rates.zip");
+                var first = await DataSource.TryIngestTaxRatesAsync(firstServer.BaseUrl + "/stale_recovery_rates.zip", cancellationToken: TestContext.Current.CancellationToken);
                 Assert.True(first.TryGetValue(47, out _));
             }
 
@@ -620,7 +677,7 @@ namespace WASalesTax.Tests.Ingest
                 $"Interrupted,48,0.065,0.035,0.0,0.10,not-a-date,{DateString(DateTime.Now.AddYears(1))}\n";
             using (var secondServer = new SimpleHttpFileServer(CreateZipBytes("stale_recovery_rates.csv", interruptedCsv)))
             {
-                var recovered = await DataSource.TryIngestTaxRatesAsync(secondServer.BaseUrl + "/stale_recovery_rates.zip");
+                var recovered = await DataSource.TryIngestTaxRatesAsync(secondServer.BaseUrl + "/stale_recovery_rates.zip", cancellationToken: TestContext.Current.CancellationToken);
                 Assert.Empty(recovered);
             }
         }
@@ -630,7 +687,7 @@ namespace WASalesTax.Tests.Ingest
         {
             using var server = new SimpleHttpFileServer(Encoding.UTF8.GetBytes("not a zip archive"));
 
-            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/corrupt.zip");
+            var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/corrupt.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -640,7 +697,7 @@ namespace WASalesTax.Tests.Ingest
         {
             using var server = new SimpleHttpFileServer(Encoding.UTF8.GetBytes("not a zip archive"));
 
-            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/corrupt.zip");
+            var result = await DataSource.TryIngestAddressesAsync(server.BaseUrl + "/corrupt.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
@@ -688,13 +745,7 @@ namespace WASalesTax.Tests.Ingest
                 using var server = new SimpleHttpFileServer(
                     CreateZipBytes("custom_rates.csv", csvContent));
 
-                var result = await DataSource.TryIngestTaxRatesAsync(
-                    server.BaseUrl + "/custom_rates.zip",
-                    tempDirectory,
-                    24,
-                    true,
-                    1,
-                    512);
+                var result = await DataSource.TryIngestTaxRatesAsync(server.BaseUrl + "/custom_rates.zip", tempDirectory, 24, true, 1, 512, TestContext.Current.CancellationToken);
 
                 Assert.True(result.TryGetValue(61, out _));
                 var retained = Directory.GetFiles(tempDirectory, "*.zip");
@@ -718,13 +769,9 @@ namespace WASalesTax.Tests.Ingest
                     "Name,Code,State,Local,RTA,Rate,Effective Date,Expiration Date\n" +
                     $"Seattle,60,0.065,0.035,0.0,0.10,{DateString(DateTime.Now.AddYears(-1))},{DateString(DateTime.Now.AddYears(1))}\n";
                 var cacheArchive = Path.Combine(tempDirectory, "rates.zip");
-                await File.WriteAllBytesAsync(cacheArchive, CreateZipBytes("rates.csv", csvContent));
+                await File.WriteAllBytesAsync(cacheArchive, CreateZipBytes("rates.csv", csvContent), TestContext.Current.CancellationToken);
 
-                var result = await DataSource.TryIngestTaxRatesAsync(
-                    "http://127.0.0.1:9/rates.zip",
-                    tempDirectory,
-                    24,
-                    true);
+                var result = await DataSource.TryIngestTaxRatesAsync("http://127.0.0.1:9/rates.zip", tempDirectory, 24, true, cancellationToken: TestContext.Current.CancellationToken);
 
                 Assert.True(result.TryGetValue(60, out var rate));
                 Assert.Equal("Seattle", rate.Name);
@@ -769,7 +816,7 @@ namespace WASalesTax.Tests.Ingest
             ms.Position = 0;
             using var server = new SimpleHttpFileServer(ms.ToArray());
 
-            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/directory.zip");
+            var result = await DataSource.TryIngestShortZipCodesAsync(server.BaseUrl + "/directory.zip", cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.Empty(result);
         }
