@@ -28,7 +28,7 @@ jobs:
     - name: Build
       run: dotnet build --no-restore
     - name: Deterministic tests
-      run: dotnet test --no-build --filter "Category!=Live" --collect:"XPlat Code Coverage" --settings WASalesTax.Tests/coverlet.runsettings --results-directory TestResults --verbosity normal
+      run: dotnet test --no-build --filter "Category!=Live" --results-directory TestResults --verbosity normal -- --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml
     - name: Live state API tests
       shell: bash
       run: |
