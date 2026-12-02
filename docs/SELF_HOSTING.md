@@ -20,6 +20,11 @@ put Nginx or Caddy in front for external TLS.
 Quarterly archives are stored in the `salestax-cache` volume and may be refreshed every
 `RefreshIntervalHours`.
 
+The runtime uses .NET 11 Runtime Async V2 through
+`<Features>runtime-async=on</Features>` in `Directory.Build.props`. Geocoding and LOCODE
+upstream calls use a named resilient `HttpClient` and cancellation is propagated through
+MCP, HTTP, reload, cache, and archive I/O paths.
+
 To check readiness:
 
 ```sh

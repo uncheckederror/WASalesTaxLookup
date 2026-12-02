@@ -26,6 +26,9 @@ using System.Text.Json;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using Microsoft.OpenApi;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+using Microsoft.Extensions.Options;
 var builder = WebApplication.CreateBuilder(args);
 
 var fallbackUrl = StartupDefaults.ResolveFallbackUrl(builder.Configuration);
@@ -61,19 +64,21 @@ Log.Information("The WA Sales Tax Rate Lookup API is starting up.");
 var config = builder.Configuration;
 var typedConfig = new AppSettings();
 config.Bind(typedConfig);
-typedConfig.LookupCache.GeocodingTtlSeconds =
-    Math.Clamp(typedConfig.LookupCache.GeocodingTtlSeconds, 30, 3600);
-typedConfig.LookupCache.LocodeTtlSeconds =
-    Math.Clamp(typedConfig.LookupCache.LocodeTtlSeconds, 30, 3600);
-typedConfig.LookupCache.FinalLookupTtlSeconds =
-    Math.Clamp(typedConfig.LookupCache.FinalLookupTtlSeconds, 30, 3600);
-typedConfig.LookupCache.MaxEntries =
-    Math.Clamp(typedConfig.LookupCache.MaxEntries, 100, 100000);
-if (!builder.Environment.IsEnvironment("Testing") &&
-    !StartupDefaults.ValidateConfiguration(builder.Configuration, typedConfig, out var configurationError))
+new AppSettingsConfigureOptions().PostConfigure(Options.DefaultName, typedConfig);
+
+builder.Services.AddSingleton<IPostConfigureOptions<AppSettings>, AppSettingsConfigureOptions>();
+var startupValidator = new AppSettingsValidator(builder.Configuration, builder.Environment);
+var startupValidation = startupValidator.Validate(Options.DefaultName, typedConfig);
+if (startupValidation.Failed)
 {
-    throw new InvalidOperationException($"Invalid application configuration: {configurationError}");
+    throw new InvalidOperationException(
+        startupValidation.Failures?.FirstOrDefault() ?? "Invalid application configuration.");
 }
+builder.Services.AddSingleton<IValidateOptions<AppSettings>>(startupValidator);
+builder.Services
+    .AddOptions<AppSettings>()
+    .Bind(builder.Configuration)
+    .ValidateOnStart();
 builder.Services.AddSingleton(typedConfig);
 if (typedConfig.ForwardedHeaders.Enabled)
 {
@@ -102,6 +107,27 @@ builder.Services.AddMemoryCache(options =>
         100,
         100000);
 });
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.PropertyNameCaseInsensitive = true;
+    options.SerializerOptions.UnmappedMemberHandling =
+        System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip;
+    options.SerializerOptions.TypeInfoResolverChain.Insert(
+        0,
+        SalesTaxJsonContext.Default);
+});
+
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddSource(SalesTax.Observability.SalesTaxActivitySource.Source.Name))
+    .WithMetrics(metrics => metrics
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddRuntimeInstrumentation()
+        .AddMeter(SalesTax.Observability.SalesTaxMetrics.MeterName)
+        .AddMeter("Microsoft.Extensions.Caching.Memory"));
 
 List<string> urls = [];
 var snapshotStore = new TaxDataSnapshotStore();
@@ -320,7 +346,7 @@ app.MapGet("/metrics", ([FromServices] SalesTax.Observability.SalesTaxMetrics me
     .WithTags("Health")
     .ExcludeFromDescription();
 
-app.MapGet("/llms.txt", () =>
+app.MapGet("/llms.txt", async (HttpContext httpContext) =>
 {
     var llmsPath = Path.Combine(AppContext.BaseDirectory, "llms.txt");
     if (!File.Exists(llmsPath))
@@ -332,7 +358,9 @@ app.MapGet("/llms.txt", () =>
         llmsPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "llms.txt"));
     }
     return File.Exists(llmsPath)
-        ? Results.Text(File.ReadAllText(llmsPath), "text/plain; charset=utf-8")
+        ? Results.Text(
+            await File.ReadAllTextAsync(llmsPath, httpContext.RequestAborted),
+            "text/plain; charset=utf-8")
         : Results.NotFound();
 })
     .WithName("AgentInstructions")
@@ -545,6 +573,7 @@ app.MapGet("/GetTaxRate",
            [FromServices] AppSettings AppSettings,
            [FromServices] SalesTax.Observability.SalesTaxMetrics metrics,
            [FromServices] LookupCacheService LookupCache,
+           [FromServices] IHttpClientFactory httpClientFactory,
            HttpContext httpContext,
            string addr = "",
            string city = "",
@@ -584,7 +613,8 @@ app.MapGet("/GetTaxRate",
              httpContext.RequestAborted,
              LookupCache,
              snapshot,
-             metrics);
+             metrics,
+             httpClientFactory);
         started.Stop();
         var actualResult = result.Result;
         var status = actualResult is IStatusCodeHttpResult statusResult
@@ -658,7 +688,16 @@ if (typedConfig.EnableLegacy)
             }
 
             var snapshot = SnapshotStore.Current;
-            await Endpoints.LegacyLookupAsync(context, snapshot.TaxRates, snapshot.ZipCodes, snapshot.AddressRanges, output, addr, city, zip);
+            await Endpoints.LegacyLookupAsync(
+                context,
+                snapshot.TaxRates,
+                snapshot.ZipCodes,
+                snapshot.AddressRanges,
+                output,
+                addr,
+                city,
+                zip,
+                context.RequestAborted);
         })
     .WithName("LegacyAddressRates")
     .WithTags("Legacy")
@@ -842,9 +881,11 @@ public static class Endpoints
         [Description("The format of the response, either \"xml\" or \"text\".")] string output = "",
         [Description("The street address of the customer/point of sale. (ex. \"6500 Linderson way\") Please do not include unit, office, or apt numbers. Just the simple physical address.")] string addr = "",
         [Description("The city of that the customer/point of resides in. (ex. \"Olympia\")")] string city = "",
-        [Description("The 5 digit Zip Code. (ex. \"98501\") Plus4 Zip Codes are optional. (ex. \"98501-6561\" or \"985016561\" )")] string zip = ""
+        [Description("The 5 digit Zip Code. (ex. \"98501\") Plus4 Zip Codes are optional. (ex. \"98501-6561\" or \"985016561\" )")] string zip = "",
+        CancellationToken cancellationToken = default
     )
     {
+        cancellationToken.ThrowIfCancellationRequested();
         bool useXml = output is "xml";
         bool useText = output is "text";
         if (output is "" && context.Request.Query.Count == 0)
@@ -1121,7 +1162,8 @@ public static class Endpoints
         CancellationToken cancellationToken = default,
         LookupCacheService? lookupCache = null,
         TaxDataSnapshot? snapshot = null,
-        SalesTax.Observability.SalesTaxMetrics? metrics = null
+        SalesTax.Observability.SalesTaxMetrics? metrics = null,
+        IHttpClientFactory? httpClientFactory = null
     )
     {
         if (string.IsNullOrWhiteSpace(addr))
@@ -1160,6 +1202,7 @@ public static class Endpoints
         geocodeVariants = [.. geocodeVariants.Distinct()];
 
         AddressGeocodeResponse validAddresses = default;
+        var upstreamClient = httpClientFactory?.CreateClient("SalesTax.Upstream");
         foreach (var (Address, City, Zip) in geocodeVariants)
         {
             try
@@ -1175,17 +1218,24 @@ public static class Endpoints
                 else
                 {
                     metrics?.CacheMiss("geocoding");
-                    validAddresses = await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
-                        AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
-                        new Dictionary<string, string?>
-                        {
-                            ["Address"] = Address,
-                            ["City"] = City,
-                            ["Postal"] = Zip,
-                            ["matchOutOfRange"] = "true",
-                            ["f"] = "json"
-                        },
-                        cancellationToken);
+                    var geocodingForm = new Dictionary<string, string?>
+                    {
+                        ["Address"] = Address,
+                        ["City"] = City,
+                        ["Postal"] = Zip,
+                        ["matchOutOfRange"] = "true",
+                        ["f"] = "json"
+                    };
+                    validAddresses = upstreamClient is not null
+                        ? await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                            upstreamClient,
+                            AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
+                            geocodingForm,
+                            cancellationToken)
+                        : await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                            AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
+                            geocodingForm,
+                            cancellationToken);
                     if (validAddresses.candidates.Length > 0)
                     {
                         lookupCache?.Set(
@@ -1236,19 +1286,26 @@ public static class Endpoints
             else
             {
                 metrics?.CacheMiss("locode");
-                locodes = await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<LOCODEQueryResponse>(
-                    AppSettings.ConnectionStrings.LOCODELookupBaseURL,
-                    new Dictionary<string, string?>
-                    {
-                        ["esriTimeRelationOverlay"] = "esriTimeRelationOverlaps",
-                        ["geometry"] = $"{topAddress.x}, {topAddress.y}",
-                        ["geometryType"] = "esriGeometryPoint",
-                        ["inSR"] = validAddresses.spatialReference.wkid.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        ["spatialRel"] = "esriSpatialRelIntersects",
-                        ["outFields"] = "LOCCODE",
-                        ["f"] = "json"
-                    },
-                    cancellationToken);
+                var locodeForm = new Dictionary<string, string?>
+                {
+                    ["esriTimeRelationOverlay"] = "esriTimeRelationOverlaps",
+                    ["geometry"] = $"{topAddress.x}, {topAddress.y}",
+                    ["geometryType"] = "esriGeometryPoint",
+                    ["inSR"] = validAddresses.spatialReference.wkid.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["spatialRel"] = "esriSpatialRelIntersects",
+                    ["outFields"] = "LOCCODE",
+                    ["f"] = "json"
+                };
+                locodes = upstreamClient is not null
+                    ? await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<LOCODEQueryResponse>(
+                        upstreamClient,
+                        AppSettings.ConnectionStrings.LOCODELookupBaseURL,
+                        locodeForm,
+                        cancellationToken)
+                    : await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<LOCODEQueryResponse>(
+                        AppSettings.ConnectionStrings.LOCODELookupBaseURL,
+                        locodeForm,
+                        cancellationToken);
                 if (locodes.features is not null && locodes.features.Length > 0)
                 {
                     lookupCache?.Set(

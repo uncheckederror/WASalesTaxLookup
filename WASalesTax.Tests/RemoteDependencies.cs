@@ -18,7 +18,6 @@ using System.Threading.Tasks;
 
 
 using Xunit;
-using Xunit.Abstractions;
 
 namespace WASalesTax.Tests;
 
@@ -57,7 +56,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
                                    Postal = "98108",
                                    matchOutOfRange = true,
                                    f = "json"
-                               });
+                               }, cancellationToken: TestContext.Current.CancellationToken);
 
         var validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
 
@@ -86,7 +85,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
                                    spatialRel = "esriSpatialRelIntersects",
                                    outFields = "LOCCODE",
                                    f = "json"
-                               });
+                               }, cancellationToken: TestContext.Current.CancellationToken);
 
         var locodes = await locodeResponse.GetJsonAsync<LOCODEQueryResponse>();
 
@@ -109,7 +108,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
                        Postal = "98108",
                        matchOutOfRange = true,
                        f = "json"
-                   });
+                   }, cancellationToken: TestContext.Current.CancellationToken);
 
         var validAddresses = await geocodeResponse.GetJsonAsync<AddressGeocodeResponse>();
 
@@ -125,7 +124,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
                        spatialRel = "esriSpatialRelIntersects",
                        outFields = "LOCCODE",
                        f = "json"
-                   });
+                   }, cancellationToken: TestContext.Current.CancellationToken);
 
         var locodes = await locodeResponse.GetJsonAsync<LOCODEQueryResponse>();
 
@@ -141,11 +140,11 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task GetTaxRates()
     {
-        var url = await DataSource.GetTaxRatesURLAsync(configuration.ConnectionStrings.BaseDataUrl);
+        var url = await DataSource.GetTaxRatesURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(string.IsNullOrWhiteSpace(url));
 
-        var rates = await DataSource.TryIngestTaxRatesAsync(url);
+        var rates = await DataSource.TryIngestTaxRatesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotNull(rates);
         Assert.True(rates.Count > 0);
@@ -161,11 +160,11 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task GetZips()
     {
-        var url = await DataSource.GetZipsURLAsync(configuration.ConnectionStrings.BaseDataUrl);
+        var url = await DataSource.GetZipsURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(string.IsNullOrWhiteSpace(url));
 
-        var rates = await DataSource.TryIngestShortZipCodesAsync(url);
+        var rates = await DataSource.TryIngestShortZipCodesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotNull(rates);
         Assert.True(rates.Count > 0);
@@ -177,11 +176,11 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task GetAddresses()
     {
-        var url = await DataSource.GetAddressesURLAsync(configuration.ConnectionStrings.BaseDataUrl);
+        var url = await DataSource.GetAddressesURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(string.IsNullOrWhiteSpace(url));
 
-        var rates = await DataSource.TryIngestAddressesAsync(url);
+        var rates = await DataSource.TryIngestAddressesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.NotNull(rates);
         Assert.True(rates.Count > 0);
@@ -193,9 +192,9 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task GetURLs()
     {
-        var rate = await DataSource.GetTaxRatesURLAsync(configuration.ConnectionStrings.BaseDataUrl);
-        var zip = await DataSource.GetZipsURLAsync(configuration.ConnectionStrings.BaseDataUrl);
-        var address = await DataSource.GetAddressesURLAsync(configuration.ConnectionStrings.BaseDataUrl);
+        var rate = await DataSource.GetTaxRatesURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
+        var zip = await DataSource.GetZipsURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
+        var address = await DataSource.GetAddressesURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(string.IsNullOrWhiteSpace(rate));
         Assert.False(string.IsNullOrWhiteSpace(zip));
@@ -205,11 +204,11 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task TestAddressesGISLookup()
     {
-        var url = await DataSource.GetTaxRatesURLAsync(configuration.ConnectionStrings.BaseDataUrl);
+        var url = await DataSource.GetTaxRatesURLAsync(configuration.ConnectionStrings.BaseDataUrl, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(string.IsNullOrWhiteSpace(url));
-        var rates = await DataSource.TryIngestTaxRatesAsync(url);
+        var rates = await DataSource.TryIngestTaxRatesAsync(url, cancellationToken: TestContext.Current.CancellationToken);
 
-        var response = await Endpoints.GISLookupAsync(rates, configuration, "4415 31st Ave W", "Seattle", "98199");
+        var response = await Endpoints.GISLookupAsync(rates, configuration, "4415 31st Ave W", "Seattle", "98199", TestContext.Current.CancellationToken);
 
         var typedResponse = (Ok<TaxRate>)response.Result;
         var rate = typedResponse.Value;
@@ -222,12 +221,12 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     public async Task ResultCode1()
     {
         string testParameters = "/AddressRates.aspx?output=xml&addr=6500%20Linderson%20way&city=&zip=98501";
-        var appResponse = await _client.GetAsync(testParameters);
-        var appBody = await appResponse.Content.ReadAsStringAsync();
+        var appResponse = await _client.GetAsync(testParameters, TestContext.Current.CancellationToken);
+        var appBody = await appResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         using var stateClient = new HttpClient();
-        var stateResponse = await stateClient.GetAsync($"https://webgis.dor.wa.gov/webapi{testParameters}");
-        var stateBody = await stateResponse.Content.ReadAsStringAsync();
+        var stateResponse = await stateClient.GetAsync($"https://webgis.dor.wa.gov/webapi{testParameters}", TestContext.Current.CancellationToken);
+        var stateBody = await stateResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(stateResponse.StatusCode, appResponse.StatusCode);
         Assert.Equal("text/xml", appResponse.Content.Headers.ContentType?.MediaType);
@@ -243,11 +242,10 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task GetTaxRate_LindersonWay_Returns200()
     {
-        var response = await _client.GetAsync(
-            "/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501");
+        var response = await _client.GetAsync("/GetTaxRate?addr=6500%20Linderson%20Way&city=Olympia&zip=98501", TestContext.Current.CancellationToken);
 
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.Contains("\"locationCode\"", body);
     }
 
@@ -260,11 +258,11 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
         string addressAbbreviated = "/GetTaxRate?addr=18404%20Dr%20Joe%20Rd&zip=98257";
 
         // Act
-        var responseFull = await _client.GetAsync(addressFull);
-        var contentFull = await responseFull.Content.ReadAsStringAsync();
+        var responseFull = await _client.GetAsync(addressFull, TestContext.Current.CancellationToken);
+        var contentFull = await responseFull.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
-        var responseAbbreviated = await _client.GetAsync(addressAbbreviated);
-        var contentAbbreviated = await responseAbbreviated.Content.ReadAsStringAsync();
+        var responseAbbreviated = await _client.GetAsync(addressAbbreviated, TestContext.Current.CancellationToken);
+        var contentAbbreviated = await responseAbbreviated.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         output.WriteLine($"Full Address Status: {responseFull.StatusCode}");
         output.WriteLine($"Full Address Response: {contentFull}");
@@ -298,12 +296,12 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [InlineData("/AddressRates.aspx?output=xml&addr=&city=&zip=12345678901")]
     public async Task LegacyAddressRates_MatchesStateApiExactly(string path)
     {
-        var appResponse = await _client.GetAsync(path);
-        var appBody = await appResponse.Content.ReadAsStringAsync();
+        var appResponse = await _client.GetAsync(path, TestContext.Current.CancellationToken);
+        var appBody = await appResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         using var stateClient = new HttpClient();
-        var stateResponse = await stateClient.GetAsync($"https://webgis.dor.wa.gov/webapi{path}");
-        var stateBody = await stateResponse.Content.ReadAsStringAsync();
+        var stateResponse = await stateClient.GetAsync($"https://webgis.dor.wa.gov/webapi{path}", TestContext.Current.CancellationToken);
+        var stateBody = await stateResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(stateResponse.StatusCode, appResponse.StatusCode);
         var appMediaType = appResponse.Content.Headers.ContentType?.MediaType;
@@ -391,17 +389,15 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [InlineData("6500 Linderson Way", "98501", "6500 Linderson Way")]
     public async Task Geocoding_FullAndAbbreviatedForms_ReturnConsistentResults(string fullAddress, string zip, string abbreviatedAddress)
     {
-        var fullResponse = await _client.GetAsync(
-            $"/GetTaxRate?addr={Uri.EscapeDataString(fullAddress)}&city=&zip={zip}");
-        var abbreviatedResponse = await _client.GetAsync(
-            $"/GetTaxRate?addr={Uri.EscapeDataString(abbreviatedAddress)}&city=&zip={zip}");
+        var fullResponse = await _client.GetAsync($"/GetTaxRate?addr={Uri.EscapeDataString(fullAddress)}&city=&zip={zip}", TestContext.Current.CancellationToken);
+        var abbreviatedResponse = await _client.GetAsync($"/GetTaxRate?addr={Uri.EscapeDataString(abbreviatedAddress)}&city=&zip={zip}", TestContext.Current.CancellationToken);
 
         Assert.Equal(abbreviatedResponse.StatusCode, fullResponse.StatusCode);
 
         if (fullResponse.StatusCode == System.Net.HttpStatusCode.OK)
         {
-            var fullBody = await fullResponse.Content.ReadAsStringAsync();
-            var abbreviatedBody = await abbreviatedResponse.Content.ReadAsStringAsync();
+            var fullBody = await fullResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var abbreviatedBody = await abbreviatedResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
             var options = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             var fullRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(fullBody, options);
             var abbreviatedRate = System.Text.Json.JsonSerializer.Deserialize<TaxRate>(abbreviatedBody, options);
@@ -416,9 +412,8 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [InlineData("1234", "", "")]
     public async Task GetTaxRate_MalformedOrUnmatchableInput_Returns400(string address, string city, string zip)
     {
-        var response = await _client.GetAsync(
-            $"/GetTaxRate?addr={Uri.EscapeDataString(address)}&city={Uri.EscapeDataString(city)}&zip={Uri.EscapeDataString(zip)}");
-        var body = await response.Content.ReadAsStringAsync();
+        var response = await _client.GetAsync($"/GetTaxRate?addr={Uri.EscapeDataString(address)}&city={Uri.EscapeDataString(city)}&zip={Uri.EscapeDataString(zip)}", TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("\"title\"", body);
@@ -438,7 +433,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
                 spatialRel = "esriSpatialRelIntersects",
                 outFields = "LOCCODE",
                 f = "json"
-            });
+            }, cancellationToken: TestContext.Current.CancellationToken);
         var locodes = await locodeResponse.GetJsonAsync<LOCODEQueryResponse>();
 
         Assert.Empty(locodes.features);
@@ -447,7 +442,7 @@ public class RemoteDependencies : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task ApiDocumentation_RootRedirectsSuccessfully()
     {
-        var response = await _client.GetAsync("/");
+        var response = await _client.GetAsync("/", TestContext.Current.CancellationToken);
 
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
         Assert.StartsWith("text/html", response.Content.Headers.ContentType?.MediaType);

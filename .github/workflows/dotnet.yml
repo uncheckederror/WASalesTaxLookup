@@ -23,6 +23,8 @@ jobs:
       run: dotnet restore
     - name: Format check
       run: dotnet format WASalesTax.sln --no-restore --verify-no-changes
+    - name: Vulnerability audit
+      run: dotnet list WASalesTax.sln package --vulnerable --include-transitive
     - name: Build
       run: dotnet build --no-restore
     - name: Deterministic tests

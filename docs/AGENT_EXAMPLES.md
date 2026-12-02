@@ -87,3 +87,5 @@ The service loads Washington tax archives during startup and reloads the active 
 ## Legacy compatibility
 
 `/AddressRates.aspx` is deprecated. XML is available with `output=xml`; text/HTML is available otherwise. Use `/GetTaxRate` for new integrations.
+
+The route is enabled only when `EnableLegacy=true` (the default). It is not a modern API route.

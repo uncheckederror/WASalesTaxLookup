@@ -23,3 +23,10 @@ Use `scripts/install-systemd.sh` for first install and `scripts/update-systemd.s
 ## Known live-state dependencies
 
 The live suite depends on Washington State DOR geocoding, LOCODE, and archive endpoints. Upstream outages or archive revisions can cause live-test failures even when deterministic tests pass.
+
+## Runtime and deployment
+
+The application targets net11.0 and enables Runtime Async V2 centrally with
+`<Features>runtime-async=on</Features>`. There is no preview flag.
+Container publication remains loopback-only by default and release smoke checks must
+pass both `/health/live` and `/health/ready` before publication.
