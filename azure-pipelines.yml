@@ -28,7 +28,7 @@ steps:
   inputs:
     command: test
     projects: '**/*Tests/*.csproj'
-    arguments: '--configuration $(buildConfiguration) --filter "Category!=Live" --results-directory $(Agent.TempDirectory) -- --coverage --coverage-output-format cobertura'
+    arguments: '--configuration $(buildConfiguration) --filter "Category!=Live" -- --coverage --coverage-output-format cobertura'
 
 - task: DotNetCoreCLI@2
   displayName: 'Run live state API tests'
