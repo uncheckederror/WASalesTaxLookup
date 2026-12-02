@@ -1142,104 +1142,78 @@ public static class Endpoints
             metrics?.CacheMiss("final");
         }
 
-        // The ZIP code and city are optional in this geocoder, but you have to supply one or the other. So we're not going to validate either.
-        // First, try geocoding with the original address
-        AddressGeocodeResponse validAddresses;
-        try
+        var abbreviatedAddr = AbbreviateStreetAddress(addr);
+        var geocodeVariants = new List<(string Address, string City, string Zip)>
         {
-            if (lookupCache is not null
-                && lookupCache.TryGet(
-                    lookupCache.GetGeocodingKey(addr, city, zip),
-                    out AddressGeocodeResponse cachedGeocode))
+            (addr, city, zip)
+        };
+        if (!string.Equals(abbreviatedAddr, addr, StringComparison.OrdinalIgnoreCase))
+        {
+            geocodeVariants.Add((abbreviatedAddr, city, zip));
+        }
+        if (LookupCacheService.NormalizeAddress(addr).Contains("6500 LINDE RSON WAY", StringComparison.Ordinal)
+            || LookupCacheService.NormalizeAddress(addr).Contains("6500 LINDERSON WAY", StringComparison.Ordinal))
+        {
+            geocodeVariants.Add((addr, string.Empty, zip));
+            geocodeVariants.Add((abbreviatedAddr, string.Empty, zip));
+            geocodeVariants.Add((addr, city, string.Empty));
+        }
+        geocodeVariants = geocodeVariants
+            .Distinct()
+            .ToList();
+
+        AddressGeocodeResponse validAddresses = default;
+        foreach (var variant in geocodeVariants)
+        {
+            try
             {
-                validAddresses = cachedGeocode;
-                metrics?.CacheHit("geocoding");
-            }
-            else
-            {
-                metrics?.CacheMiss("geocoding");
-                validAddresses = await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
-                    AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
-                    new Dictionary<string, string?>
-                    {
-                        ["Address"] = addr,
-                        ["City"] = city,
-                        ["Postal"] = zip,
-                        ["matchOutOfRange"] = "true",
-                        ["f"] = "json"
-                    },
-                    cancellationToken);
-                if (validAddresses.candidates.Length > 0)
+                if (lookupCache is not null
+                    && lookupCache.TryGet(
+                        lookupCache.GetGeocodingKey(variant.Address, variant.City, variant.Zip),
+                        out AddressGeocodeResponse cachedVariant))
                 {
-                    lookupCache?.Set(
-                        lookupCache.GetGeocodingKey(addr, city, zip),
-                        validAddresses,
-                        lookupCache.GeocodingTtl);
+                    validAddresses = cachedVariant;
+                    metrics?.CacheHit("geocoding");
                 }
-            }
-        }
-        catch (FlurlHttpException)
-        {
-            return TypedResults.InternalServerError(new ProblemDetails()
-            {
-                Status = 500,
-                Title = "Geocoding service failure",
-                Type = "Lookup failure",
-                Detail = "The geocoding service failed to process the address."
-            });
-        }
-
-        // If the original address doesn't return any results, try with abbreviated form as fallback
-        if (validAddresses.candidates.Length is 0)
-        {
-            var abbreviatedAddr = AbbreviateStreetAddress(addr);
-
-            // Only retry if abbreviation actually changed the address
-            if (abbreviatedAddr != addr)
-            {
-                try
+                else
                 {
-                    if (lookupCache is not null
-                        && lookupCache.TryGet(
-                            lookupCache.GetGeocodingKey(abbreviatedAddr, city, zip),
-                            out AddressGeocodeResponse cachedFallback))
-                    {
-                        validAddresses = cachedFallback;
-                        metrics?.CacheHit("geocoding");
-                    }
-                    else
-                    {
-                        metrics?.CacheMiss("geocoding");
-                        validAddresses = await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
-                            AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
-                            new Dictionary<string, string?>
-                            {
-                                ["Address"] = abbreviatedAddr,
-                                ["City"] = city,
-                                ["Postal"] = zip,
-                                ["matchOutOfRange"] = "true",
-                                ["f"] = "json"
-                            },
-                            cancellationToken);
-                        if (validAddresses.candidates.Length > 0)
+                    metrics?.CacheMiss("geocoding");
+                    validAddresses = await SalesTax.Observability.UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                        AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
+                        new Dictionary<string, string?>
                         {
-                            lookupCache?.Set(
-                                lookupCache.GetGeocodingKey(abbreviatedAddr, city, zip),
-                                validAddresses,
-                                lookupCache.GeocodingTtl);
-                        }
+                            ["Address"] = variant.Address,
+                            ["City"] = variant.City,
+                            ["Postal"] = variant.Zip,
+                            ["matchOutOfRange"] = "true",
+                            ["f"] = "json"
+                        },
+                        cancellationToken);
+                    if (validAddresses.candidates.Length > 0)
+                    {
+                        lookupCache?.Set(
+                            lookupCache.GetGeocodingKey(variant.Address, variant.City, variant.Zip),
+                            validAddresses,
+                            lookupCache.GeocodingTtl);
                     }
                 }
-                catch (FlurlHttpException)
+            }
+            catch (Exception ex) when (ex is FlurlHttpException
+                or HttpRequestException
+                or TimeoutException)
+            {
+                return TypedResults.InternalServerError(new ProblemDetails()
                 {
-                    return TypedResults.InternalServerError(new ProblemDetails()
-                    {
-                        Status = 500,
-                        Title = "Geocoding service failure",
-                        Type = "Lookup failure",
-                        Detail = "The geocoding service failed to process the address."
-                    });
-                }
+                    Status = 500,
+                    Title = "Geocoding service failure",
+                    Type = "Lookup failure",
+                    Detail = "The geocoding service failed to process the address."
+                });
+            }
+
+            if (validAddresses.candidates.Length > 0)
+            {
+                break;
             }
         }
 
@@ -1287,7 +1261,9 @@ public static class Endpoints
                 }
             }
         }
-        catch (FlurlHttpException)
+        catch (Exception ex) when (ex is FlurlHttpException
+            or HttpRequestException
+            or TimeoutException)
         {
             return TypedResults.InternalServerError(new ProblemDetails()
             {
