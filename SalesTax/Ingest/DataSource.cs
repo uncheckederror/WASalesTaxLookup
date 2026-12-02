@@ -94,7 +94,7 @@ namespace SalesTax.Ingest
             return null;
         }
 
-        private async Task<TaxDataSnapshot?> LoadOnceAsync(AppSettings settings)
+        private static async Task<TaxDataSnapshot?> LoadOnceAsync(AppSettings settings)
         {
             try
             {
@@ -247,26 +247,17 @@ namespace SalesTax.Ingest
         }
     }
 
-    public sealed class QuarterlySnapshotReloadService : BackgroundService
+    public sealed class QuarterlySnapshotReloadService(
+        TaxDataSnapshotStore store,
+        AppSettings settings,
+        TaxDataSnapshotIngestor ingestor,
+        SalesTax.Observability.SalesTaxMetrics metrics) : BackgroundService
     {
-        private readonly TaxDataSnapshotStore store;
-        private readonly AppSettings settings;
-        private readonly TaxDataSnapshotIngestor ingestor;
-        private readonly TimeSpan reloadInterval;
-        private readonly SalesTax.Observability.SalesTaxMetrics metrics;
-
-        public QuarterlySnapshotReloadService(
-            TaxDataSnapshotStore store,
-            AppSettings settings,
-            TaxDataSnapshotIngestor ingestor,
-            SalesTax.Observability.SalesTaxMetrics metrics)
-        {
-            this.store = store;
-            this.settings = settings;
-            this.ingestor = ingestor;
-            this.metrics = metrics;
-            reloadInterval = TimeSpan.FromHours(Math.Max(1, settings.Ingest.RefreshIntervalHours));
-        }
+        private readonly TaxDataSnapshotStore store = store;
+        private readonly AppSettings settings = settings;
+        private readonly TaxDataSnapshotIngestor ingestor = ingestor;
+        private readonly TimeSpan reloadInterval = TimeSpan.FromHours(Math.Max(1, settings.Ingest.RefreshIntervalHours));
+        private readonly SalesTax.Observability.SalesTaxMetrics metrics = metrics;
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -875,24 +866,24 @@ namespace SalesTax.Ingest
 
                 var now = DateTime.Now.Date;
                 var activeRatesByCode = new Dictionary<int, List<TaxRate>>();
-                foreach (var kv in parsedRates)
+                foreach (var (key, rate) in parsedRates)
                 {
-                    if (string.IsNullOrWhiteSpace(kv.rate.Name) ||
-                        kv.rate.LocationCode <= 0 ||
-                        kv.rate.EffectiveDate > kv.rate.ExpirationDate ||
-                        kv.rate.State < 0 ||
-                        kv.rate.Local < 0 ||
-                        kv.rate.RTA < 0 ||
-                        kv.rate.Rate < 0)
+                    if (string.IsNullOrWhiteSpace(rate.Name) ||
+                        rate.LocationCode <= 0 ||
+                        rate.EffectiveDate > rate.ExpirationDate ||
+                        rate.State < 0 ||
+                        rate.Local < 0 ||
+                        rate.RTA < 0 ||
+                        rate.Rate < 0)
                     {
                         throw new InvalidDataException("Tax rate row contains a blank or invalid required value.");
                     }
-                    if (!activeRatesByCode.TryGetValue(kv.rate.LocationCode, out var rows))
+                    if (!activeRatesByCode.TryGetValue(rate.LocationCode, out var rows))
                     {
                         rows = [];
-                        activeRatesByCode[kv.rate.LocationCode] = rows;
+                        activeRatesByCode[rate.LocationCode] = rows;
                     }
-                    rows.Add(kv.rate);
+                    rows.Add(rate);
                 }
 
                 foreach (var (locationCode, rows) in activeRatesByCode)
@@ -1010,9 +1001,7 @@ namespace SalesTax.Ingest
                         zipMappings.Add(zip.Zip, zip.LocationCode);
                     }
                 }
-                zips = zipMappings
-                    .Select(mapping => new ShortZip(mapping.Key, mapping.Value))
-                    .ToList();
+                zips = [.. zipMappings.Select(mapping => new ShortZip(mapping.Key, mapping.Value))];
             }
             catch (Exception ex)
             {

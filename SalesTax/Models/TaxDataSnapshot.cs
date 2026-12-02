@@ -22,7 +22,7 @@ public sealed record TaxDataSnapshot(
 
 public sealed class TaxDataSnapshotStore
 {
-    private readonly object sync = new();
+    private readonly Lock sync = new();
     private TaxDataSnapshot snapshot = new(
         new Dictionary<int, TaxRate>().ToFrozenDictionary(),
         new ShortZip[] { }.ToFrozenSet(),

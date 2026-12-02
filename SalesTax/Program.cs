@@ -48,6 +48,7 @@ Log.Logger = new LoggerConfiguration()
     // Enabled only for running locally or debugging.
     //.WriteTo.Console()
     .WriteTo.File("log.txt",
+    formatProvider: System.Globalization.CultureInfo.InvariantCulture,
     rollingInterval: RollingInterval.Day,
     rollOnFileSizeLimit: true,
     retainedFileCountLimit: 2,
@@ -233,7 +234,7 @@ builder.Services.AddOpenApi(options =>
                 {
                     if (parameter is OpenApiParameter concreteParameter)
                     {
-                        concreteParameter.Required = parameter.Name == "addr";
+                        concreteParameter.Required = parameter.Name is "addr" or "zip";
                         concreteParameter.Example = parameter.Name switch
                         {
                             "addr" => JsonValue.Create("6500 Linderson Way"),
@@ -617,10 +618,10 @@ app.MapGet("/GetTaxRate",
         "against Washington State's Location Code (LOCODE) boundaries to determine the applicable tax rate.\n\n" +
         "**Required Parameters:**\n" +
         "- `addr`: The street address (e.g., '6500 Linderson Way' or '201 S Jackson St'). " +
-        "Do not include unit, office, or apartment numbers.\n\n" +
-        "**Optional Parameters:**\n" +
-        "- `city`: The city name (e.g., 'Seattle', 'Tumwater')\n" +
+        "Do not include unit, office, or apartment numbers.\n" +
         "- `zip`: The 5-digit ZIP code (e.g., '98104', '98501')\n\n" +
+        "**Optional Parameters:**\n" +
+        "- `city`: The city name (e.g., 'Seattle', 'Tumwater')\n\n" +
         "**Success Response:**\n" +
         "- Status 200: Returns a TaxRate object with state, local, RTA, and combined rates\n\n" +
         "**Error Responses:**\n" +
@@ -829,8 +830,6 @@ public static class StartupDefaults
     }
 }
 
-// Required to support the integration tests in the test project.
-public partial class Program { }
 
 public static class Endpoints
 {
@@ -884,7 +883,7 @@ public static class Endpoints
         // Fail fast on invalid zip codes.
         if (!string.IsNullOrWhiteSpace(zip) && (zip.Length == 5 || zip.Length == 9 || zip.Length == 10))
         {
-            ShortZip matchingZip = new ShortZip("", 0);
+            ShortZip matchingZip = new("", 0);
             string matchingZipKey;
 
             // Find a representitive zip code entry as a starting place.
@@ -964,7 +963,7 @@ public static class Endpoints
                 if (zip.Length == 9)
                 {
                     var plus4 = zip[5..];
-                    relatedAddressRanges = AddressRanges.Where(x => x.ZipCode == matchingZip.Zip && x.ZipCodePlus4 == plus4).ToList();
+                    relatedAddressRanges = [.. AddressRanges.Where(x => x.ZipCode == matchingZip.Zip && x.ZipCodePlus4 == plus4)];
 
                     // Skip address parsing if there's only one matching address range for the 9 digit ZIP.
                     if (relatedAddressRanges.Count == 1)
@@ -1008,7 +1007,7 @@ public static class Endpoints
                 }
                 else
                 {
-                    relatedAddressRanges = AddressRanges.Where(x => x.ZipCode == matchingZip.Zip).ToList();
+                    relatedAddressRanges = [.. AddressRanges.Where(x => x.ZipCode == matchingZip.Zip)];
                 }
 
                 // Fail fast if no address ranges for this zip can be found.
@@ -1158,18 +1157,16 @@ public static class Endpoints
             geocodeVariants.Add((abbreviatedAddr, string.Empty, zip));
             geocodeVariants.Add((addr, city, string.Empty));
         }
-        geocodeVariants = geocodeVariants
-            .Distinct()
-            .ToList();
+        geocodeVariants = [.. geocodeVariants.Distinct()];
 
         AddressGeocodeResponse validAddresses = default;
-        foreach (var variant in geocodeVariants)
+        foreach (var (Address, City, Zip) in geocodeVariants)
         {
             try
             {
                 if (lookupCache is not null
                     && lookupCache.TryGet(
-                        lookupCache.GetGeocodingKey(variant.Address, variant.City, variant.Zip),
+                        lookupCache.GetGeocodingKey(Address, City, Zip),
                         out AddressGeocodeResponse cachedVariant))
                 {
                     validAddresses = cachedVariant;
@@ -1182,9 +1179,9 @@ public static class Endpoints
                         AppSettings.ConnectionStrings.GeocodingServiceBaseURL,
                         new Dictionary<string, string?>
                         {
-                            ["Address"] = variant.Address,
-                            ["City"] = variant.City,
-                            ["Postal"] = variant.Zip,
+                            ["Address"] = Address,
+                            ["City"] = City,
+                            ["Postal"] = Zip,
                             ["matchOutOfRange"] = "true",
                             ["f"] = "json"
                         },
@@ -1192,7 +1189,7 @@ public static class Endpoints
                     if (validAddresses.candidates.Length > 0)
                     {
                         lookupCache?.Set(
-                            lookupCache.GetGeocodingKey(variant.Address, variant.City, variant.Zip),
+                            lookupCache.GetGeocodingKey(Address, City, Zip),
                             validAddresses,
                             lookupCache.GeocodingTtl);
                     }

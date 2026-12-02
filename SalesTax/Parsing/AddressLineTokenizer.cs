@@ -74,10 +74,7 @@ namespace SalesTax.Parsing
             set
             {
                 m_house = value;
-                if (m_house is not null)
-                {
-                    m_house.ResultToken = StreetToken.HOUSE;
-                }
+                m_house?.ResultToken = StreetToken.HOUSE;
             }
         }
 
@@ -87,10 +84,7 @@ namespace SalesTax.Parsing
             set
             {
                 m_streetQualif = value;
-                if (m_streetQualif is not null)
-                {
-                    m_streetQualif.ResultToken = StreetToken.STREETQUALIF;
-                }
+                m_streetQualif?.ResultToken = StreetToken.STREETQUALIF;
             }
         }
 
@@ -100,10 +94,7 @@ namespace SalesTax.Parsing
             set
             {
                 m_streetPrefix = value;
-                if (m_streetPrefix is not null)
-                {
-                    m_streetPrefix.ResultToken = StreetToken.STREETPRE;
-                }
+                m_streetPrefix?.ResultToken = StreetToken.STREETPRE;
             }
         }
 
@@ -117,10 +108,7 @@ namespace SalesTax.Parsing
                 {
                     m_street.NormalizeOrdinalWord();
                 }
-                if (m_street is not null)
-                {
-                    m_street.ResultToken = StreetToken.STREET;
-                }
+                m_street?.ResultToken = StreetToken.STREET;
             }
         }
 

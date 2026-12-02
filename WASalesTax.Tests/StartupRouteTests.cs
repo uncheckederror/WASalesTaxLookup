@@ -240,10 +240,15 @@ public class StartupRouteTests
                 .Select(parameter => parameter.GetProperty("name").GetString())
                 .ToArray(),
             parameter => parameter == "streetAddress");
-        var addrParameter = getTaxRateParameters.EnumerateArray()
-            .Single(parameter => parameter.GetProperty("name").GetString() == "addr");
+        var parameters = getTaxRateParameters.EnumerateArray().ToArray();
+        var addrParameter = parameters.Single(parameter => parameter.GetProperty("name").GetString() == "addr");
+        var zipParameter = parameters.Single(parameter => parameter.GetProperty("name").GetString() == "zip");
+        var cityParameter = parameters.Single(parameter => parameter.GetProperty("name").GetString() == "city");
         Assert.True(addrParameter.GetProperty("required").GetBoolean());
-        foreach (var optionalName in new[] { "city", "zip" })
+        Assert.True(zipParameter.GetProperty("required").GetBoolean());
+        Assert.False(cityParameter.TryGetProperty("required", out var cityRequired)
+            && cityRequired.GetBoolean());
+        foreach (var optionalName in new[] { "city" })
         {
             var optionalParameter = getTaxRateParameters.EnumerateArray()
                 .Single(parameter => parameter.GetProperty("name").GetString() == optionalName);
