@@ -4,5 +4,6 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Features>runtime-async=on</Features>
   </PropertyGroup>
 </Project>

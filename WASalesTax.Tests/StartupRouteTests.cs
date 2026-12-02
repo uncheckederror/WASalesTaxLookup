@@ -29,9 +29,9 @@ public class StartupRouteTests
         var settings = factory.Services.GetRequiredService<SalesTax.Models.AppSettings>();
         Assert.Equal(enableLegacy, settings.EnableLegacy);
 
-        var legacy = await client.GetAsync("/AddressRates.aspx?output=text&addr=123%20Main&city=&zip=98501");
-        var modern = await client.GetAsync("/GetTaxRate?addr=&city=&zip=");
-        var root = await client.GetAsync("/");
+        var legacy = await client.GetAsync("/AddressRates.aspx?output=text&addr=123%20Main&city=&zip=98501", TestContext.Current.CancellationToken);
+        var modern = await client.GetAsync("/GetTaxRate?addr=&city=&zip=", TestContext.Current.CancellationToken);
+        var root = await client.GetAsync("/", TestContext.Current.CancellationToken);
 
         Assert.Equal(expectedLegacyStatus, legacy.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, modern.StatusCode);
@@ -53,7 +53,7 @@ public class StartupRouteTests
         await using var factory = CreateFactory(false);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync(path);
+        var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
 
         Assert.Equal(expectedStatus, response.StatusCode);
     }
@@ -64,8 +64,7 @@ public class StartupRouteTests
         await using var factory = CreateFactory(true);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync(
-            "/GetTaxRate?streetAddress=6500%20Linderson%20Way&city=Olympia&zip=98501");
+        var response = await client.GetAsync("/GetTaxRate?streetAddress=6500%20Linderson%20Way&city=Olympia&zip=98501", TestContext.Current.CancellationToken);
 
         Assert.NotEqual(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -90,10 +89,10 @@ public class StartupRouteTests
             snapshot,
             rate);
 
-        var response = await client.GetAsync(path);
+        var response = await client.GetAsync(path, TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.Contains("\"locationCode\"", body);
     }
 
@@ -117,7 +116,7 @@ public class StartupRouteTests
             });
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/GetTaxRate?addr=&city=&zip=");
+        var response = await client.GetAsync("/GetTaxRate?addr=&city=&zip=", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -128,8 +127,8 @@ public class StartupRouteTests
         await using var factory = CreateFactory(true);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/metrics");
-        var body = await response.Content.ReadAsStringAsync();
+        var response = await client.GetAsync("/metrics", TestContext.Current.CancellationToken);
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("salestax_lookup_total", body);
@@ -143,14 +142,14 @@ public class StartupRouteTests
         await using var factory = CreateFactory(true);
         using var client = factory.CreateClient();
 
-        var live = await client.GetAsync("/health/live");
-        var ready = await client.GetAsync("/health/ready");
-        var status = await client.GetAsync("/health/status");
+        var live = await client.GetAsync("/health/live", TestContext.Current.CancellationToken);
+        var ready = await client.GetAsync("/health/ready", TestContext.Current.CancellationToken);
+        var status = await client.GetAsync("/health/status", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, live.StatusCode);
         Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
         Assert.Equal(HttpStatusCode.OK, status.StatusCode);
-        var statusBody = await status.Content.ReadAsStringAsync();
+        var statusBody = await status.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.Contains("\"status\":\"ready\"", statusBody);
         Assert.Contains("effectivePeriod", statusBody);
         Assert.Contains("lastSuccessfulIngestUtc", statusBody);
@@ -164,10 +163,10 @@ public class StartupRouteTests
         await using var factory = CreateFactory(true);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/.well-known/api-catalog");
+        var response = await client.GetAsync("/.well-known/api-catalog", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         var root = document.RootElement;
         Assert.Equal("1.0", root.GetProperty("schemaVersion").GetString());
         Assert.Equal("/openapi/v1.json", root.GetProperty("openapi").GetProperty("url").GetString());
@@ -206,10 +205,10 @@ public class StartupRouteTests
         await using var factory = CreateFactory(true);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/openapi/v1.json");
+        var response = await client.GetAsync("/openapi/v1.json", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         var root = document.RootElement;
         var description = root.GetProperty("info").GetProperty("description").GetString();
         Assert.Contains("Authentication: none", description);
@@ -263,11 +262,11 @@ public class StartupRouteTests
         await using var factory = CreateFactory(true);
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/llms.txt");
+        var response = await client.GetAsync("/llms.txt", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
-        var body = await response.Content.ReadAsStringAsync();
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.Contains("## Batch lookup", body);
         Assert.Contains("## Malformed input", body);
         Assert.Contains("Geocoding fallback", body);
@@ -534,8 +533,8 @@ public class StartupRouteTests
         var store = factory.Services.GetRequiredService<SalesTax.Models.TaxDataSnapshotStore>();
 
         var path = "/AddressRates.aspx?output=text&addr=123%20Main&city=&zip=98501";
-        var first = await client.GetAsync(path);
-        var firstBody = await first.Content.ReadAsStringAsync();
+        var first = await client.GetAsync(path, TestContext.Current.CancellationToken);
+        var firstBody = await first.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         var updatedRate = new SalesTax.Models.TaxRate(
             "Test",
@@ -553,8 +552,8 @@ public class StartupRouteTests
             true);
 
         Assert.True(store.TryActivate(updated));
-        var second = await client.GetAsync(path);
-        var secondBody = await second.Content.ReadAsStringAsync();
+        var second = await client.GetAsync(path, TestContext.Current.CancellationToken);
+        var secondBody = await second.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, second.StatusCode);
         Assert.NotEqual(firstBody, secondBody);

@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Collections.Frozen;
@@ -13,12 +15,102 @@ using SalesTax.Parsing;
 using Xunit;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Flurl.Http;
+using SalesTax.Observability;
+using System.Threading;
 
 
 namespace WASalesTax.Tests
 {
     public class ProgramTests
     {
+        [Fact]
+        public async Task HttpClientResilienceOverload_PostsFormAndDeserializesJson()
+        {
+            var handler = new CapturingHandler(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"spatialReference":{"wkid":4326,"latestWkid":4326},"candidates":[]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            });
+            using var httpClient = new HttpClient(handler);
+
+            var response = await UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                httpClient,
+                "https://example.test/geocode",
+                new Dictionary<string, string?> { ["Address"] = "6500 Linderson Way", ["f"] = "json" },
+                CancellationToken.None);
+
+            Assert.Empty(response.candidates);
+            Assert.Equal(HttpMethod.Post, handler.Method);
+            Assert.Equal("https://example.test/geocode", handler.RequestUri?.AbsoluteUri);
+            Assert.Contains("Address=6500+Linderson+Way", handler.Body);
+            Assert.Contains("f=json", handler.Body);
+        }
+
+        [Fact]
+        public async Task HttpClientResilienceOverload_CanceledToken_ThrowsOperationCanceled()
+        {
+            var handler = new CapturingHandler(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            });
+            using var httpClient = new HttpClient(handler);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                    httpClient,
+                    "https://example.test/geocode",
+                    new Dictionary<string, string?> { ["f"] = "json" },
+                    cancellation.Token));
+        }
+
+        [Fact]
+        public async Task FlurlResilience_429_RetriesThenRecoversAfterReset()
+        {
+            UpstreamResilience.ResetCircuitsForTesting();
+            using var httpTest = new HttpTest();
+            httpTest.RespondWith("Too Many Requests", 429);
+
+            await Assert.ThrowsAsync<HttpRequestException>(
+                () => UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                    "https://resilience.test/geocode",
+                    new Dictionary<string, string?> { ["f"] = "json" },
+                    CancellationToken.None));
+
+            UpstreamResilience.ResetCircuitsForTesting();
+            httpTest.RespondWithJson(
+                new AddressGeocodeResponse(
+                    new Spatialreference(4326, 4326),
+                    Array.Empty<Candidate>()));
+
+            var result = await UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                "https://resilience.test/geocode",
+                new Dictionary<string, string?> { ["f"] = "json" },
+                CancellationToken.None);
+            Assert.Empty(result.candidates);
+            UpstreamResilience.ResetCircuitsForTesting();
+        }
+
+        [Fact]
+        public async Task FlurlResilience_MalformedJson_ReturnsBadGatewayUpstreamError()
+        {
+            UpstreamResilience.ResetCircuitsForTesting();
+            using var httpTest = new HttpTest();
+            httpTest.RespondWith("not-json", 200);
+
+            var exception = await Assert.ThrowsAsync<HttpRequestException>(
+                () => UpstreamResilience.PostFormJsonAsync<AddressGeocodeResponse>(
+                    "https://malformed.test/geocode",
+                    new Dictionary<string, string?> { ["f"] = "json" },
+                    CancellationToken.None));
+
+            Assert.Equal(HttpStatusCode.BadGateway, exception.StatusCode);
+            UpstreamResilience.ResetCircuitsForTesting();
+        }
+
         [Fact]
         public async Task LegacyLookupAsync_OutputNotXml_SetsHtmlContentType()
         {
@@ -31,7 +123,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "", city: "", zip: "");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "", city: "", zip: "", cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.Equal("text/html; charset=utf-8", context.Response.ContentType);
@@ -50,7 +142,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "", city: "", zip: "1");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "", city: "", zip: "1", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -72,7 +164,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "", city: "", zip: "1");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "", city: "", zip: "1", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -97,7 +189,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { new AddressRange(null, null, 'E', "MAIN", "12345", "", "Q1", 42, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "", city: "", zip: "12345");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "", city: "", zip: "12345", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -121,7 +213,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { new AddressRange(1, 9999, 'E', "MAIN", "12345", "6789", "Q1", 5, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "1 MAIN", city: "", zip: "123456789");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "1 MAIN", city: "", zip: "123456789", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -145,7 +237,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "1 MAIN", city: "", zip: "543219999");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "1 MAIN", city: "", zip: "543219999", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -169,7 +261,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { new AddressRange(null, null, 'E', "DIFFERENT", "77777", "", "Q1", 0, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "123 MAIN", city: "", zip: "77777");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "123 MAIN", city: "", zip: "77777", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -192,7 +284,7 @@ namespace WASalesTax.Tests
             var addresses = new AddressRange[] { new AddressRange(1, 2000, 'E', "MAIN", "88888", "", "Q1", 55, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
             // Act
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "123 MAIN", city: "", zip: "88888");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "123 MAIN", city: "", zip: "88888", cancellationToken: TestContext.Current.CancellationToken);
             ms.Position = 0;
             var body = new StreamReader(ms).ReadToEnd();
 
@@ -210,7 +302,7 @@ namespace WASalesTax.Tests
             var appSettings = new AppSettings();
 
             // Act
-            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "", city: "", zip: "");
+            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "", city: "", zip: "", cancellationToken: TestContext.Current.CancellationToken);
 
             // Assert
             Assert.IsType<Results<Ok<TaxRate>, BadRequest<ProblemDetails>, InternalServerError<ProblemDetails>>>(result);
@@ -226,7 +318,7 @@ namespace WASalesTax.Tests
                 .RespondWithJson(new AddressGeocodeResponse(new Spatialreference(4326, 4326), Array.Empty<Candidate>()))
                 .RespondWithJson(new AddressGeocodeResponse(new Spatialreference(4326, 4326), Array.Empty<Candidate>()));
 
-            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main Street", city: "Seattle", zip: "98101");
+            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "123 Main Street", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             var badRequest = Assert.IsType<BadRequest<ProblemDetails>>(result.Result);
             Assert.Equal(400, badRequest.Value?.Status);
@@ -250,7 +342,7 @@ namespace WASalesTax.Tests
                     new Feature(new Attributes("42"))
                 }));
 
-            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "18404 Doctor Joe Road", city: "", zip: "98257");
+            var result = await Endpoints.GISLookupAsync(taxRates, appSettings, addr: "18404 Doctor Joe Road", city: "", zip: "98257", cancellationToken: TestContext.Current.CancellationToken);
 
             var ok = Assert.IsType<Ok<TaxRate>>(result.Result);
             Assert.Equal(42, ok.Value.LocationCode);
@@ -268,7 +360,7 @@ namespace WASalesTax.Tests
                     new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
                 .RespondWithJson(new LOCODEQueryResponse(Array.Empty<Feature>()));
 
-            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
             Assert.Equal(500, internalError.Value?.Status);
@@ -288,7 +380,7 @@ namespace WASalesTax.Tests
                     new Feature(new Attributes("not-a-code"))
                 }));
 
-            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
             Assert.Equal(500, internalError.Value?.Status);
@@ -308,7 +400,7 @@ namespace WASalesTax.Tests
                     new Feature(new Attributes("42"))
                 }));
 
-            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
             Assert.Equal(500, internalError.Value?.Status);
@@ -323,7 +415,7 @@ namespace WASalesTax.Tests
             var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
             var addresses = new[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "DIFFERENT STREET", city: "", zip: "543219999");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "DIFFERENT STREET", city: "", zip: "543219999", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -341,7 +433,7 @@ namespace WASalesTax.Tests
             var zips = new[] { new ShortZip("12345", 5) }.ToFrozenSet();
             var addresses = new[] { new AddressRange(1, 9999, 'E', "MAIN", "12345", "6789", "Q1", 5, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "1 MAIN", city: "", zip: "12345-6789");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "", addr: "1 MAIN", city: "", zip: "12345-6789", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -354,11 +446,7 @@ namespace WASalesTax.Tests
         {
             var context = CreateContext(out var stream);
 
-            await Endpoints.LegacyLookupAsync(context,
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                new ShortZip[] { }.ToFrozenSet(),
-                new AddressRange[] { }.ToFrozenSet(),
-                output: "xml", addr: "", city: "", zip: "1234");
+            await Endpoints.LegacyLookupAsync(context, new Dictionary<int, TaxRate>().ToFrozenDictionary(), new ShortZip[] { }.ToFrozenSet(), new AddressRange[] { }.ToFrozenSet(), output: "xml", addr: "", city: "", zip: "1234", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -396,7 +484,7 @@ namespace WASalesTax.Tests
             var zips = new[] { new ShortZip("12345", 5) }.ToFrozenSet();
             var addresses = new[] { new AddressRange(1, 9999, 'E', "MAIN", "12345", "6789", "Q1", 5, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "1 MAIN", city: "", zip: "123456789");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "1 MAIN", city: "", zip: "123456789", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -414,7 +502,7 @@ namespace WASalesTax.Tests
             var zips = new[] { new ShortZip("98501", 42) }.ToFrozenSet();
             var addresses = new[] { new AddressRange(1, 9999, 'E', "MAIN", "98501", "", "Q4", 42, 'N', "Thurston PTBA", "CEZ") }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "", city: "", zip: "98501");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "xml", addr: "", city: "", zip: "98501", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -430,12 +518,7 @@ namespace WASalesTax.Tests
             using var httpTest = new HttpTest();
             httpTest.RespondWith("Server Error", 500);
 
-            var result = await Endpoints.GISLookupAsync(
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                appSettings,
-                addr: "123 Main St",
-                city: "Seattle",
-                zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
             Assert.Equal("Lookup failure", internalError.Value?.Type);
@@ -452,12 +535,7 @@ namespace WASalesTax.Tests
                     new[] { new Candidate("123 Main St", new Location(-122.3f, 47.6f), 100, new Extent()) }))
                 .RespondWith("Server Error", 500);
 
-            var result = await Endpoints.GISLookupAsync(
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                appSettings,
-                addr: "123 Main St",
-                city: "Seattle",
-                zip: "98101");
+            var result = await Endpoints.GISLookupAsync(new Dictionary<int, TaxRate>().ToFrozenDictionary(), appSettings, addr: "123 Main St", city: "Seattle", zip: "98101", cancellationToken: TestContext.Current.CancellationToken);
 
             var internalError = Assert.IsType<InternalServerError<ProblemDetails>>(result.Result);
             Assert.Equal("Lookup failure", internalError.Value?.Type);
@@ -476,7 +554,7 @@ namespace WASalesTax.Tests
             var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
             var addresses = new[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: output, addr: "1 MAIN", city: "", zip: zip);
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: output, addr: "1 MAIN", city: "", zip: zip, cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -494,15 +572,7 @@ namespace WASalesTax.Tests
             var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
             var addresses = new[] { new AddressRange(1, 1000, 'E', "MAIN", "54321", "9999", "Q1", 7, 'N', "PTBA", "CEZ") }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(
-                context,
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                zips,
-                addresses,
-                output: "xml",
-                addr: "1 MAIN",
-                city: "",
-                zip: "543219999");
+            await Endpoints.LegacyLookupAsync(context, new Dictionary<int, TaxRate>().ToFrozenDictionary(), zips, addresses, output: "xml", addr: "1 MAIN", city: "", zip: "543219999", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -516,15 +586,7 @@ namespace WASalesTax.Tests
             var context = CreateContext(out var stream);
             var zips = new[] { new ShortZip("98501", 42) }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(
-                context,
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                zips,
-                new AddressRange[] { }.ToFrozenSet(),
-                output: "text",
-                addr: "",
-                city: "",
-                zip: "98501");
+            await Endpoints.LegacyLookupAsync(context, new Dictionary<int, TaxRate>().ToFrozenDictionary(), zips, new AddressRange[] { }.ToFrozenSet(), output: "text", addr: "", city: "", zip: "98501", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -542,15 +604,7 @@ namespace WASalesTax.Tests
             var context = CreateContext(out var stream);
             var zips = new[] { new ShortZip("54321", 7) }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(
-                context,
-                new Dictionary<int, TaxRate>().ToFrozenDictionary(),
-                zips,
-                new AddressRange[] { }.ToFrozenSet(),
-                output: output,
-                addr: "1 MAIN",
-                city: "",
-                zip: zip);
+            await Endpoints.LegacyLookupAsync(context, new Dictionary<int, TaxRate>().ToFrozenDictionary(), zips, new AddressRange[] { }.ToFrozenSet(), output: output, addr: "1 MAIN", city: "", zip: zip, cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
@@ -571,20 +625,31 @@ namespace WASalesTax.Tests
                 new AddressRange(501, 1000, 'E', "MAIN", "54321", "9998", "Q1", 7, 'N', "PTBA", "CEZ")
             }.ToFrozenSet();
 
-            await Endpoints.LegacyLookupAsync(
-                context,
-                taxRates,
-                zips,
-                addresses,
-                output: "text",
-                addr: "",
-                city: "",
-                zip: "543219999");
+            await Endpoints.LegacyLookupAsync(context, taxRates, zips, addresses, output: "text", addr: "", city: "", zip: "543219999", cancellationToken: TestContext.Current.CancellationToken);
             stream.Position = 0;
             var body = new StreamReader(stream).ReadToEnd();
 
             Assert.Equal(200, context.Response.StatusCode);
             Assert.NotEmpty(body);
+        }
+
+        private sealed class CapturingHandler(HttpResponseMessage response) : HttpMessageHandler
+        {
+            public HttpMethod? Method { get; private set; }
+            public Uri? RequestUri { get; private set; }
+            public string Body { get; private set; } = string.Empty;
+
+            protected override async Task<HttpResponseMessage> SendAsync(
+                HttpRequestMessage request,
+                CancellationToken cancellationToken)
+            {
+                Method = request.Method;
+                RequestUri = request.RequestUri;
+                Body = request.Content is null
+                    ? string.Empty
+                    : await request.Content.ReadAsStringAsync(cancellationToken);
+                return response;
+            }
         }
     }
 }

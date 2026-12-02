@@ -15,6 +15,8 @@ namespace SalesTax.Ingest
 {
     public sealed class TaxDataSnapshotIngestor
     {
+        private readonly SemaphoreSlim reloadGate = new(1, 1);
+
         public static (int Attempts, int IntervalMinutes) ResolveRetryPlan(AppSettings settings)
         {
             return (
@@ -68,36 +70,47 @@ namespace SalesTax.Ingest
         public async Task<TaxDataSnapshot?> LoadAsync(
             AppSettings settings,
             int maxAttempts = 1,
-            int retryIntervalMinutes = 5)
+            int retryIntervalMinutes = 5,
+            CancellationToken cancellationToken = default)
         {
             maxAttempts = Math.Max(1, maxAttempts);
             retryIntervalMinutes = Math.Max(1, retryIntervalMinutes);
-
-            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            await reloadGate.WaitAsync(cancellationToken);
+            try
             {
-                var candidate = await LoadOnceAsync(settings);
-                if (candidate is not null)
+                for (var attempt = 1; attempt <= maxAttempts; attempt++)
                 {
-                    return candidate;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var candidate = await LoadOnceAsync(settings, cancellationToken);
+                    if (candidate is not null)
+                    {
+                        return candidate;
+                    }
+                    if (attempt < maxAttempts)
+                    {
+                        Log.Warning(
+                            "[Ingest] Snapshot attempt {Attempt}/{MaxAttempts} failed; retrying in {Minutes} minutes.",
+                            attempt,
+                            maxAttempts,
+                            retryIntervalMinutes);
+                        await Task.Delay(TimeSpan.FromMinutes(retryIntervalMinutes), cancellationToken);
+                    }
                 }
-                if (attempt < maxAttempts)
-                {
-                    Log.Warning(
-                        "[Ingest] Snapshot attempt {Attempt}/{MaxAttempts} failed; retrying in {Minutes} minutes.",
-                        attempt,
-                        maxAttempts,
-                        retryIntervalMinutes);
-                    await Task.Delay(TimeSpan.FromMinutes(retryIntervalMinutes));
-                }
+                return null;
             }
-
-            return null;
+            finally
+            {
+                reloadGate.Release();
+            }
         }
 
-        private static async Task<TaxDataSnapshot?> LoadOnceAsync(AppSettings settings)
+        private static async Task<TaxDataSnapshot?> LoadOnceAsync(
+            AppSettings settings,
+            CancellationToken cancellationToken)
         {
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var cacheDirectory = string.IsNullOrWhiteSpace(settings.Ingest.CacheDirectory)
                     ? null
                     : settings.Ingest.CacheDirectory;
@@ -114,14 +127,16 @@ namespace SalesTax.Ingest
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes);
+                    retentionMaxBytes,
+                    cancellationToken);
                 var rates = await DataSource.TryIngestTaxRatesAsync(
                     ratesUrl,
                     cacheDirectory,
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes);
+                    retentionMaxBytes,
+                    cancellationToken);
                 if (rates.Count == 0)
                 {
                     Log.Fatal("[Ingest] Tax rates dataset is empty.");
@@ -169,14 +184,16 @@ namespace SalesTax.Ingest
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes);
+                    retentionMaxBytes,
+                    cancellationToken);
                 var zips = await DataSource.TryIngestShortZipCodesAsync(
                     zipsUrl,
                     cacheDirectory,
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes);
+                    retentionMaxBytes,
+                    cancellationToken);
                 if (zips.Count == 0)
                 {
                     Log.Fatal("[Ingest] Short ZIP dataset is empty.");
@@ -200,14 +217,16 @@ namespace SalesTax.Ingest
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes);
+                    retentionMaxBytes,
+                    cancellationToken);
                 var addresses = await DataSource.TryIngestAddressesAsync(
                     addressesUrl,
                     cacheDirectory,
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes);
+                    retentionMaxBytes,
+                    cancellationToken);
                 if (addresses.Count == 0)
                 {
                     Log.Fatal("[Ingest] Address range dataset is empty.");
@@ -237,6 +256,10 @@ namespace SalesTax.Ingest
                 };
 
                 return new TaxDataSnapshot(rates, zips, addresses, true, metadata);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -272,7 +295,8 @@ namespace SalesTax.Ingest
                 var candidate = await ingestor.LoadAsync(
                     settings,
                     settings.Ingest.RecoveryRetryAttempts,
-                    settings.Ingest.RetryIntervalMinutes);
+                    settings.Ingest.RetryIntervalMinutes,
+                    stoppingToken);
                 if (candidate is not null)
                 {
                     var activated = store.TryActivate(candidate);
@@ -399,8 +423,10 @@ namespace SalesTax.Ingest
             int refreshIntervalHours,
             bool usePreIngestedArchives,
             int retentionArchiveCount,
-            long retentionMaxBytes)
+            long retentionMaxBytes,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(cacheDirectory))
             {
                 return null;
@@ -431,9 +457,17 @@ namespace SalesTax.Ingest
             {
                 var tempDirectory = Path.Combine(cacheDirectory, ".downloads");
                 Directory.CreateDirectory(tempDirectory);
-                var downloaded = await url.DownloadFileAsync(tempDirectory);
+                var downloaded = await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                    url,
+                    tempDirectory,
+                    cancellationToken);
                 var finalTemp = cachePath + ".tmp";
-                File.Copy(downloaded, finalTemp, overwrite: true);
+                await using (var source = File.OpenRead(downloaded))
+                await using (var destination = File.Create(finalTemp))
+                {
+                    await source.CopyToAsync(destination, cancellationToken);
+                    await destination.FlushAsync(cancellationToken);
+                }
                 File.Move(finalTemp, cachePath, overwrite: true);
                 try
                 {
@@ -444,6 +478,10 @@ namespace SalesTax.Ingest
                 }
                 ApplyCacheRetention(cacheDirectory, retentionArchiveCount, retentionMaxBytes);
                 return cachePath;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
@@ -473,42 +511,158 @@ namespace SalesTax.Ingest
             }
         }
 
-        private static void ExtractArchiveSafely(string archivePath, string destinationDirectory)
+        private const int MaxArchiveEntryCount = 10000;
+        private const long MaxArchiveExpandedBytes = 512L * 1024 * 1024;
+        private const long MaxArchiveEntryBytes = 128L * 1024 * 1024;
+        private const long MaxArchiveCompressionRatio = 100;
+
+        private static async Task<string> ExtractArchiveSafelyAsync(
+            string archivePath,
+            string destinationDirectory,
+            CancellationToken cancellationToken)
         {
-            var destinationRoot = Path.GetFullPath(destinationDirectory);
+            cancellationToken.ThrowIfCancellationRequested();
+            var destinationRoot = Path.Combine(
+                Path.GetFullPath(destinationDirectory),
+                $".extract-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(destinationRoot);
             var destinationPrefix = destinationRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 + Path.DirectorySeparatorChar;
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            var comparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            var fileNames = new HashSet<string>(comparer);
+            var directoryNames = new HashSet<string>(comparer);
+            var entryCount = 0;
+            long expandedBytes = 0;
 
-            using var archive = ZipFile.OpenRead(archivePath);
-            foreach (var entry in archive.Entries)
+            try
             {
-                if (string.IsNullOrEmpty(entry.Name))
+                using var archive = ZipFile.OpenRead(archivePath);
+                foreach (var entry in archive.Entries)
                 {
-                    continue;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    entryCount++;
+                    if (entryCount > MaxArchiveEntryCount)
+                    {
+                        throw new InvalidDataException("Archive contains too many entries.");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(entry.FullName))
+                    {
+                        throw new InvalidDataException("Archive contains an empty entry name.");
+                    }
+
+                    var normalizedName = entry.FullName
+                        .Replace('\\', '/')
+                        .TrimStart('/');
+                    var unixExternalAttributes = (uint)entry.ExternalAttributes >> 16;
+                    var fileType = unixExternalAttributes & 0xF000;
+                    if (fileType == 0xA000)
+                    {
+                        throw new InvalidDataException("Archive contains a symbolic-link entry.");
+                    }
+                    if (normalizedName.Contains(':')
+                        || normalizedName.Split('/', StringSplitOptions.RemoveEmptyEntries)
+                            .Any(segment => segment == ".."))
+                    {
+                        throw new InvalidDataException("Archive contains a path outside the extraction directory.");
+                    }
+
+                    var relativePath = normalizedName.Replace('/', Path.DirectorySeparatorChar);
+                    var destinationPath = Path.GetFullPath(Path.Combine(destinationRoot, relativePath));
+                    if (!destinationPath.StartsWith(destinationPrefix, comparison))
+                    {
+                        throw new InvalidDataException("Archive contains a path outside the extraction directory.");
+                    }
+
+                    if (entry.Name.Length == 0)
+                    {
+                        var directoryName = normalizedName.TrimEnd('/');
+                        if (!string.IsNullOrEmpty(directoryName))
+                        {
+                            directoryNames.Add(directoryName);
+                        }
+                        continue;
+                    }
+
+                    if (!fileNames.Add(normalizedName))
+                    {
+                        throw new InvalidDataException("Archive contains duplicate entry names.");
+                    }
+                    if (directoryNames.Contains(normalizedName)
+                        || fileNames.Any(name =>
+                            name.Length > normalizedName.Length
+                            && name.StartsWith(normalizedName + "/", comparison)))
+                    {
+                        throw new InvalidDataException("Archive contains conflicting file and directory entries.");
+                    }
+                    if (entry.Length < 0 || entry.Length > MaxArchiveEntryBytes)
+                    {
+                        throw new InvalidDataException("Archive entry is larger than the configured limit.");
+                    }
+                    expandedBytes += entry.Length;
+                    if (expandedBytes > MaxArchiveExpandedBytes)
+                    {
+                        throw new InvalidDataException("Archive expanded size exceeds the configured limit.");
+                    }
+                    if (entry.CompressedLength > 0
+                        && entry.Length > entry.CompressedLength * MaxArchiveCompressionRatio)
+                    {
+                        throw new InvalidDataException("Archive entry exceeds the configured compression ratio.");
+                    }
+
+                    var destinationParent = Path.GetDirectoryName(destinationPath);
+                    if (!string.IsNullOrEmpty(destinationParent))
+                    {
+                        Directory.CreateDirectory(destinationParent);
+                    }
+
+                    if (File.Exists(destinationPath))
+                    {
+                        var existing = new FileInfo(destinationPath);
+                        if ((existing.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            throw new InvalidDataException("Archive destination is a reparse point.");
+                        }
+                    }
+
+                    await using var source = entry.Open();
+                    await using var destination = File.Create(destinationPath);
+                    await source.CopyToAsync(destination, cancellationToken);
+                    await destination.FlushAsync(cancellationToken);
                 }
 
-                var relativePath = entry.FullName
-                    .Replace('/', Path.DirectorySeparatorChar)
-                    .Replace('\\', Path.DirectorySeparatorChar);
-                var destinationPath = Path.GetFullPath(Path.Combine(destinationRoot, relativePath));
-                var comparison = OperatingSystem.IsWindows()
-                    ? StringComparison.OrdinalIgnoreCase
-                    : StringComparison.Ordinal;
-
-                if (!destinationPath.StartsWith(destinationPrefix, comparison))
+                return destinationRoot;
+            }
+            catch
+            {
+                try
                 {
-                    throw new InvalidDataException("Archive contains a path outside the extraction directory.");
+                    Directory.Delete(destinationRoot, recursive: true);
                 }
-
-                var destinationParent = Path.GetDirectoryName(destinationPath);
-                if (!string.IsNullOrEmpty(destinationParent))
+                catch
                 {
-                    Directory.CreateDirectory(destinationParent);
                 }
+                throw;
+            }
+        }
 
-                using var source = entry.Open();
-                using var destination = File.Create(destinationPath);
-                source.CopyTo(destination);
+        private static void TryDeleteExtractionRoot(string? extractionRoot)
+        {
+            if (string.IsNullOrWhiteSpace(extractionRoot))
+            {
+                return;
+            }
+            try
+            {
+                Directory.Delete(extractionRoot, recursive: true);
+            }
+            catch
+            {
             }
         }
 
@@ -531,7 +685,8 @@ namespace SalesTax.Ingest
             int refreshIntervalHours = 24,
             bool usePreIngestedArchives = true,
             int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024,
+            CancellationToken cancellationToken = default)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -548,6 +703,7 @@ namespace SalesTax.Ingest
             // Sometimes the time period portion of th Url won't match with the year and quarter of the file. Like when the Q1 is published the prior november.
             while (ratesUrlInvalid && attempts < 24)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     var archivePath = await TryCacheOrDownloadAsync(
@@ -556,13 +712,21 @@ namespace SalesTax.Ingest
                         refreshIntervalHours,
                         usePreIngestedArchives,
                         retentionArchiveCount,
-                        retentionMaxBytes);
+                        retentionMaxBytes,
+                        cancellationToken);
                     if (archivePath is null)
                     {
                         DeleteExistingDownload(ratesUrl);
-                        _ = await ratesUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                        _ = await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                            ratesUrl,
+                            AppContext.BaseDirectory,
+                            cancellationToken);
                     }
                     ratesUrlInvalid = false;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (FlurlHttpException)
                 {
@@ -595,7 +759,8 @@ namespace SalesTax.Ingest
             int refreshIntervalHours = 24,
             bool usePreIngestedArchives = true,
             int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024,
+            CancellationToken cancellationToken = default)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -610,6 +775,7 @@ namespace SalesTax.Ingest
             // Sometimes the time period portion of th Url won't match with the year and quarter of the file. Like when the Q1 is published the prior november.
             while (zipUrlInvalid && attempts < 24)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     var archivePath = await TryCacheOrDownloadAsync(
@@ -618,13 +784,21 @@ namespace SalesTax.Ingest
                         refreshIntervalHours,
                         usePreIngestedArchives,
                         retentionArchiveCount,
-                        retentionMaxBytes);
+                        retentionMaxBytes,
+                        cancellationToken);
                     if (archivePath is null)
                     {
                         DeleteExistingDownload(zipUrl);
-                        _ = await zipUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                        _ = await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                            zipUrl,
+                            AppContext.BaseDirectory,
+                            cancellationToken);
                     }
                     zipUrlInvalid = false;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
@@ -657,7 +831,8 @@ namespace SalesTax.Ingest
             int refreshIntervalHours = 24,
             bool usePreIngestedArchives = true,
             int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024,
+            CancellationToken cancellationToken = default)
         {
             // Figure out the current period and the filename for the source data from the State.
             var period = new Period(DateTime.Now);
@@ -672,6 +847,7 @@ namespace SalesTax.Ingest
             // Sometimes the time period portion of th Url won't match with the year and quarter of the file. Like when the Q1 is published the prior november.
             while (addressUrlInvalid && attempts < 24)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     var archivePath = await TryCacheOrDownloadAsync(
@@ -680,13 +856,21 @@ namespace SalesTax.Ingest
                         refreshIntervalHours,
                         usePreIngestedArchives,
                         retentionArchiveCount,
-                        retentionMaxBytes);
+                        retentionMaxBytes,
+                        cancellationToken);
                     if (archivePath is null)
                     {
                         DeleteExistingDownload(addressUrl);
-                        _ = await addressUrl.DownloadFileAsync(AppContext.BaseDirectory);
+                        _ = await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                            addressUrl,
+                            AppContext.BaseDirectory,
+                            cancellationToken);
                     }
                     addressUrlInvalid = false;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch
                 {
@@ -719,10 +903,12 @@ namespace SalesTax.Ingest
             int refreshIntervalHours = 24,
             bool usePreIngestedArchives = true,
             int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024,
+            CancellationToken cancellationToken = default)
         {
             // Were using a set here because the lookups occur on multiple keys, not just a single property that we can use to build a dictionary.
             List<AddressRange> addresses = [];
+            string? extractionRoot = null;
 
             try
             {
@@ -736,29 +922,25 @@ namespace SalesTax.Ingest
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes)
-                    ?? await url.DownloadFileAsync(extractionDirectory);
+                    retentionMaxBytes,
+                    cancellationToken)
+                    ?? await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                        url,
+                        extractionDirectory,
+                        cancellationToken);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
                     throw new InvalidDataException("Address archive download is missing or empty.");
                 }
-                var pathToCSV = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile).TrimEnd(['_', '0']) + ".txt");
-
-                var fileTypes = new string[] { ".txt", ".csv" };
-                // If a file with the same name already exists it will break the downloading process, so we need to make sure they are deleted.
-                foreach (var type in fileTypes)
-                {
-                    var filePath = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + type);
-                    if (File.Exists(filePath))
-                    {
-                        File.Delete(filePath);
-                    }
-                }
-
-                if (!File.Exists(pathToCSV))
-                {
-                    ExtractArchiveSafely(pathtoFile, extractionDirectory);
-                }
+                extractionRoot = await ExtractArchiveSafelyAsync(
+                    pathtoFile,
+                    extractionDirectory,
+                    cancellationToken);
+                var pathToCSV = Directory
+                    .EnumerateFiles(extractionRoot, "*", SearchOption.AllDirectories)
+                    .FirstOrDefault(path =>
+                        path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+                        || path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
                     throw new InvalidDataException("Address archive is missing its required CSV/TXT file.");
@@ -791,12 +973,20 @@ namespace SalesTax.Ingest
                 }
 
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 addresses = [];
                 Log.Fatal("[Ingest] Failed to load Addresses into the database.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
+            }
+            finally
+            {
+                TryDeleteExtractionRoot(extractionRoot);
             }
 
             return addresses.ToFrozenSet();
@@ -808,9 +998,11 @@ namespace SalesTax.Ingest
             int refreshIntervalHours = 24,
             bool usePreIngestedArchives = true,
             int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024,
+            CancellationToken cancellationToken = default)
         {
             Dictionary<int, TaxRate> rates = [];
+            string? extractionRoot = null;
 
             try
             {
@@ -824,29 +1016,25 @@ namespace SalesTax.Ingest
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes)
-                    ?? await url.DownloadFileAsync(extractionDirectory);
+                    retentionMaxBytes,
+                    cancellationToken)
+                    ?? await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                        url,
+                        extractionDirectory,
+                        cancellationToken);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
                     throw new InvalidDataException("Tax-rate archive download is missing or empty.");
                 }
-                var pathToCSV = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + ".csv");
-
-                var fileTypes = new string[] { ".txt", ".csv" };
-                // If a file with the same name already exists it will break the downloading process, so we need to make sure they are deleted.
-                foreach (var type in fileTypes)
-                {
-                    var filePath = Path.Combine(extractionDirectory, Path.GetFileNameWithoutExtension(pathtoFile) + type);
-                    if (File.Exists(filePath))
-                    {
-                        File.Delete(filePath);
-                    }
-                }
-
-                if (!File.Exists(pathToCSV))
-                {
-                    ExtractArchiveSafely(pathtoFile, extractionDirectory);
-                }
+                extractionRoot = await ExtractArchiveSafelyAsync(
+                    pathtoFile,
+                    extractionDirectory,
+                    cancellationToken);
+                var pathToCSV = Directory
+                    .EnumerateFiles(extractionRoot, "*", SearchOption.AllDirectories)
+                    .FirstOrDefault(path =>
+                        path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+                        || path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase));
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
                     throw new InvalidDataException("Tax-rate archive is missing its required CSV file.");
@@ -903,12 +1091,20 @@ namespace SalesTax.Ingest
                     }
                 }
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 rates = [];
                 Log.Fatal("[Ingest] Failed to load Tax Rates into memory.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
+            }
+            finally
+            {
+                TryDeleteExtractionRoot(extractionRoot);
             }
 
             return rates.ToFrozenDictionary();
@@ -920,10 +1116,12 @@ namespace SalesTax.Ingest
             int refreshIntervalHours = 24,
             bool usePreIngestedArchives = true,
             int retentionArchiveCount = 6,
-            long retentionMaxBytes = 2L * 1024 * 1024 * 1024)
+            long retentionMaxBytes = 2L * 1024 * 1024 * 1024,
+            CancellationToken cancellationToken = default)
         {
             // Were using a set here because the lookups occur on multiple keys, not just a single property that we can use to build a dictionary.
             List<ShortZip> zips = [];
+            string? extractionRoot = null;
 
             try
             {
@@ -937,34 +1135,26 @@ namespace SalesTax.Ingest
                     refreshIntervalHours,
                     usePreIngestedArchives,
                     retentionArchiveCount,
-                    retentionMaxBytes)
-                    ?? await url.DownloadFileAsync(extractionDirectory);
+                    retentionMaxBytes,
+                    cancellationToken)
+                    ?? await SalesTax.Observability.UpstreamResilience.DownloadFileAsync(
+                        url,
+                        extractionDirectory,
+                        cancellationToken);
                 if (!File.Exists(pathtoFile) || new FileInfo(pathtoFile).Length == 0)
                 {
                     throw new InvalidDataException("Short-ZIP archive download is missing or empty.");
                 }
 
-                var pathToCSV = Path.Combine(extractionDirectory, "short_zip_codes.csv");
-                if (File.Exists(pathToCSV))
-                {
-                    File.Delete(pathToCSV);
-                }
-
-                using (var archive = ZipFile.OpenRead(pathtoFile))
-                {
-                    var entry = archive.Entries.FirstOrDefault();
-                    if (entry is null ||
-                        entry.FullName.EndsWith('/') ||
-                        entry.Length == 0 ||
-                        !IsSafeArchiveEntryName(entry.FullName))
-                    {
-                        throw new InvalidDataException("Short-ZIP archive does not contain a usable file.");
-                    }
-
-                    using var source = entry.Open();
-                    using var destination = File.Create(pathToCSV);
-                    source.CopyTo(destination);
-                }
+                extractionRoot = await ExtractArchiveSafelyAsync(
+                    pathtoFile,
+                    extractionDirectory,
+                    cancellationToken);
+                var pathToCSV = Directory
+                    .EnumerateFiles(extractionRoot, "*", SearchOption.AllDirectories)
+                    .FirstOrDefault(path =>
+                        path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+                        || path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase));
 
                 if (!File.Exists(pathToCSV) || new FileInfo(pathToCSV).Length == 0)
                 {
@@ -1003,12 +1193,20 @@ namespace SalesTax.Ingest
                 }
                 zips = [.. zipMappings.Select(mapping => new ShortZip(mapping.Key, mapping.Value))];
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 zips = [];
                 Log.Fatal("[Ingest] Failed to load Short Zip Codes into memory.");
                 Log.Fatal(ex.Message);
                 Log.Fatal(ex.StackTrace ?? "No stacktrace found.");
+            }
+            finally
+            {
+                TryDeleteExtractionRoot(extractionRoot);
             }
 
             return zips.ToFrozenSet();

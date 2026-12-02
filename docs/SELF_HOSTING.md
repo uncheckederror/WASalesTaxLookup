@@ -20,6 +20,11 @@ put Nginx or Caddy in front for external TLS.
 Quarterly archives are stored in the `salestax-cache` volume and may be refreshed every
 `RefreshIntervalHours`.
 
+The runtime uses .NET 11 Runtime Async V2 through
+`<Features>runtime-async=on</Features>` in `Directory.Build.props`. Geocoding and LOCODE
+upstream calls use a named resilient `HttpClient` and cancellation is propagated through
+MCP, HTTP, reload, cache, and archive I/O paths.
+
 To check readiness:
 
 ```sh
@@ -66,13 +71,13 @@ drop-in can override `ASPNETCORE_URLS`.
 The service runs as the dedicated `salestax` system account. Create and start it with:
 
 ```sh
-sudo scripts/install-systemd.sh ./SalesTax/bin/Release/net10.0/publish
+sudo scripts/install-systemd.sh ./SalesTax/bin/Release/net11.0/publish
 ```
 
 For later releases:
 
 ```sh
-sudo scripts/update-systemd.sh ./SalesTax/bin/Release/net10.0/publish
+sudo scripts/update-systemd.sh ./SalesTax/bin/Release/net11.0/publish
 ```
 
 Create `/var/cache/salestax` and `/var/www/SalesTax`, grant ownership to `salestax`,

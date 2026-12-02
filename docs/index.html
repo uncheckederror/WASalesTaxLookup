@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="WA Sales Tax Lookup - A modern, reliable REST API for Washington State sales tax rates. Self-hosted, microservice-ready, and built with .NET 10.">
+    <meta name="description" content="WA Sales Tax Lookup - A modern, reliable REST API for Washington State sales tax rates. Self-hosted, microservice-ready, and built with .NET 11.">
     <meta name="keywords" content="Sales Tax, Washington State, WA Tax, REST API, Address Lookup, .NET, Open Source, Microservice">
     <meta name="author" content="Thomas August Ryan">
     <meta name="theme-color" content="#49A32B">
@@ -260,16 +260,18 @@
                             <li>✓ Address-based tax rate lookup with geocoding</li>
                             <li>✓ Self-hosted or microservice deployment</li>
                             <li>✓ Quarterly automatic data updates from the State</li>
-                            <li>✓ High-performance .NET 10 Minimal API</li>
-                            <li>✓ Multiple response formats: JSON, XML, plain text</li>
+                            <li>✓ High-performance .NET 11 Minimal API</li>
+                            <li>✓ Runtime Async V2 enabled without preview flags</li>
+                            <li>✓ Modern JSON with deprecated legacy XML/text compatibility</li>
                             <li>✓ Interactive Scalar API documentation</li>
-                            <li>✓ Backward compatible with State API</li>
+                            <li>✓ Streamable MCP tools and OpenTelemetry instrumentation</li>
+                            <li>✓ Deprecated <code>/AddressRates.aspx</code> compatibility route only</li>
                             <li>✓ AGPL v3 Open Source licensed</li>
                         </ul>
 
                         <div class="feature-highlight">
-                            <strong>Zero State Infrastructure Dependency:</strong> Once deployed, your application is independent 
-                            from Washington State's IT infrastructure. The tax data is cached locally and automatically updated quarterly.
+                            <strong>Atomic local snapshot:</strong> Tax, ZIP, and address data are ingested into a complete snapshot,
+                            cached locally, and reloaded on a bounded schedule. Failed reloads preserve the last valid snapshot.
                         </div>
 
                         <h3 style="color: var(--primary-green); margin-top: 2rem; margin-bottom: 1rem; font-weight: 700;">Built for Performance &amp; Reliability</h3>
@@ -281,9 +283,12 @@
                         </p>
 
                         <div class="tech-stack">
-                            <span class="badge">.NET 10</span>
+                            <span class="badge">.NET 11</span>
+                            <span class="badge">Runtime Async V2</span>
                             <span class="badge">ASP.NET Minimal API</span>
                             <span class="badge">REST API</span>
+                            <span class="badge">MCP</span>
+                            <span class="badge">OpenTelemetry</span>
                             <span class="badge">Scalar Docs</span>
                             <span class="badge">ESRI Geocoding</span>
                         </div>
