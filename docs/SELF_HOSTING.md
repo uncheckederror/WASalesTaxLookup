@@ -66,13 +66,13 @@ drop-in can override `ASPNETCORE_URLS`.
 The service runs as the dedicated `salestax` system account. Create and start it with:
 
 ```sh
-sudo scripts/install-systemd.sh ./SalesTax/bin/Release/net10.0/publish
+sudo scripts/install-systemd.sh ./SalesTax/bin/Release/net11.0/publish
 ```
 
 For later releases:
 
 ```sh
-sudo scripts/update-systemd.sh ./SalesTax/bin/Release/net10.0/publish
+sudo scripts/update-systemd.sh ./SalesTax/bin/Release/net11.0/publish
 ```
 
 Create `/var/cache/salestax` and `/var/www/SalesTax`, grant ownership to `salestax`,

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-PUBLISH_DIR="${1:-./SalesTax/bin/Release/net10.0/publish}"
+PUBLISH_DIR="${1:-./SalesTax/bin/Release/net11.0/publish}"
 INSTALL_DIR="/var/www/SalesTax"
 CACHE_DIR="/var/cache/salestax"
 SERVICE_USER="salestax"

@@ -1,6 +1,6 @@
 # WASalesTaxLookup
 
-WASalesTaxLookup is a .NET 10 web API for looking up Washington State sales tax rates for addresses and ZIP codes. It provides a modern JSON endpoint, compatibility endpoints for existing DOR integrations, interactive API documentation, and machine-readable discovery for agents and MCP clients.
+WASalesTaxLookup is a .NET 11 web API for looking up Washington State sales tax rates for addresses and ZIP codes. It provides a modern JSON endpoint, compatibility endpoints for existing DOR integrations, interactive API documentation, and machine-readable discovery for agents and MCP clients.
 
 [![.NET](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml/badge.svg)](https://github.com/uncheckederror/WASalesTaxLookup/actions/workflows/dotnet.yml)
 [![License](https://img.shields.io/github/license/uncheckederror/WASalesTaxLookup)](LICENSE)
@@ -58,11 +58,11 @@ A failed or invalid reload preserves the last valid active snapshot. Restarting 
 
 ## Quick start
 
-### .NET 10
+### .NET 11
 
 Requirements:
 
-- .NET 10 SDK
+- .NET 11 SDK
 - Network access to the configured Washington State DOR and GIS endpoints
 
 ```powershell
